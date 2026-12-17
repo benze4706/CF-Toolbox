@@ -1,0 +1,13 @@
+runtime/
+dist/
+*.exe
+*.log
+__pycache__/
+results/
+node-history/
+*.json
+!colo-cities.json
+*.zip
+*.csv
+*.txt
+!bundled-v?.txt
