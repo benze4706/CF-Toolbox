@@ -49,17 +49,17 @@ jobs:
           }
           RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox-Preview_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.3') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.4') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.3/ -o dist/CF-Toolbox-v1.1.0-alpha.3-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.4/ -o dist/CF-Toolbox-v1.1.0-alpha.4-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.3-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.4-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: preview
-          path: dist/CF-Toolbox-v1.1.0-alpha.3-*
+          path: dist/CF-Toolbox-v1.1.0-alpha.4-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -74,9 +74,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.0-alpha.3"
-          title="CF Toolbox v1.1.0-alpha.3 · Windows 预览版"
-          notes="新增节点检测历史、深色主题、稳定/预览更新通道、Xray 内核回滚和配置/历史库损坏隔离。修复 Windows 安装器对临时短路径的误拒绝。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。"
+          tag="v1.1.0-alpha.4"
+          title="CF Toolbox v1.1.0-alpha.4 · Windows 预览版"
+          notes="界面细节优化：统一按钮悬停、按下与禁用状态，导航项目集中排列；空表格加入引导提示，历史选择后才启用主按钮；空闲时隐藏停止按钮与进度条，并优化表头对齐、搜索清空与自动保存状态提示。保留节点检测历史、深色主题、稳定/预览更新通道、Xray 回滚和配置/历史库损坏隔离。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。"
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"
             gh release edit "$tag" --title "$title" --notes "$notes" --prerelease --repo "$GH_REPO"

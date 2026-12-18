@@ -8,8 +8,8 @@ import threading
 import uuid
 from pathlib import Path
 from string import Template
-from PySide6.QtCore import Qt, QTimer, QUrl, QAbstractTableModel, QModelIndex
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QPainter, QColor, QPen, QFont
 from PySide6.QtWidgets import (
     QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
     QPushButton,QTableView,QAbstractItemView,QHeaderView,QLineEdit,QComboBox,
@@ -28,12 +28,16 @@ IP_COLS = ['IP 与端口','实测入口','城市','HTTPS ms']
 PALETTES={
     False:dict(base='#f4f7fb',text='#193047',rail='#122c43',brand='#ffffff',muted='#688094',accent='#00796c',
         card='#ffffff',border='#dbe5ee',input='#ffffff',input_border='#cedbe7',hover='#e9f3fa',
+        pressed='#dceaf4',row_hover='#eef6fb',
         primary='#00796c',primary_hover='#00685f',nav_text='#d5e4ed',nav_hover='#21425a',nav_active='#0a746d',
+        primary_pressed='#005c53',
         disabled_text='#8393a3',disabled_bg='#edf2f6',table='#ffffff',alt='#f7fafc',sel_bg='#d1f3eb',sel_text='#004c49',
         header='#e8eff6',header_text='#435e75',progress='#dde9ef',progress_chunk='#008877'),
     True:dict(base='#0d1b2a',text='#e6eef6',rail='#07131f',brand='#f5fbff',muted='#9bb0c2',accent='#50d8c8',
         card='#132a3d',border='#29445a',input='#102536',input_border='#34546c',hover='#1b4059',
+        pressed='#254b65',row_hover='#1b3b54',
         primary='#008f82',primary_hover='#00a396',nav_text='#c7dce9',nav_hover='#17374e',nav_active='#007f75',
+        primary_pressed='#00766c',
         disabled_text='#6f889d',disabled_bg='#172a3b',table='#122638',alt='#183147',sel_bg='#0b5e59',sel_text='#efffff',
         header='#1d3b52',header_text='#bfd6e8',progress='#203b50',progress_chunk='#2bc4b5'),
 }
@@ -48,20 +52,28 @@ QLabel#metric {font-size:26px;font-weight:700;color:$accent;}
 QLabel#section {font-size:17px;font-weight:600;}
 QLabel#caption {color:$nav_text;font-size:13px;}
 QFrame#card {background:$card;border:1px solid $border;border-radius:12px;}
-QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:$input;color:$text;border:1px solid $input_border;border-radius:7px;padding:7px 11px;min-height:20px;}
+QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:$input;color:$text;border:1px solid $input_border;border-radius:7px;padding:7px 12px;min-height:20px;}
 QPushButton:hover {background:$hover;}
-QPushButton#primary {color:white;background:$primary;border-color:$primary;font-weight:600;}
-QPushButton#primary:hover {background:$primary_hover;}
-QPushButton#nav {text-align:left;background:transparent;border:0;color:$nav_text;padding:12px 15px;}
+QPushButton:pressed {background:$pressed;}
+QPushButton:focus,QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QPlainTextEdit:focus {border-color:$accent;}
+QPushButton#nav {text-align:left;background:transparent;border:0;color:$nav_text;padding:12px 15px;font-weight:500;}
 QPushButton#nav:hover {background:$nav_hover;}
 QPushButton#nav:checked {background:$nav_active;color:white;font-weight:600;}
-QPushButton:disabled {color:$disabled_text;background:$disabled_bg;}
+QPushButton:disabled {color:$disabled_text;background:$disabled_bg;border-color:$border;}
+QPushButton#primary {color:white;background:$primary;border-color:$primary;font-weight:600;}
+QPushButton#primary:hover {background:$primary_hover;}
+QPushButton#primary:pressed {background:$primary_pressed;}
+QPushButton#primary:disabled {color:$disabled_text;background:$disabled_bg;border-color:$border;}
 QTableView {border:1px solid $border;border-radius:9px;background:$table;alternate-background-color:$alt;selection-background-color:$sel_bg;selection-color:$sel_text;}
-QHeaderView::section {background:$header;border:0;padding:9px;text-align:left;color:$header_text;font-weight:600;}
+QTableView::item {padding:0px 8px;}
+QTableView::item:hover {background:$row_hover;}
+QTableView::item:selected {background:$sel_bg;color:$sel_text;}
+QHeaderView::section {background:$header;border:0;border-bottom:1px solid $border;padding:10px 12px;text-align:left;color:$header_text;font-weight:600;}
 QProgressBar {background:$progress;border:0;border-radius:2px;}
 QProgressBar::chunk {background:$progress_chunk;border-radius:2px;}
 QMenu {background:$card;color:$text;padding:5px;}
 QMenu::item:selected {background:$sel_bg;color:$sel_text;}
+QComboBox::drop-down {border:0;width:28px;}
 QComboBox QAbstractItemView {background:$table;color:$text;selection-background-color:$sel_bg;selection-color:$sel_text;}
 QToolTip {background:$card;color:$text;border:1px solid $border;}
 """)
@@ -79,6 +91,7 @@ def label(s, name=''):
 def button(s, fn, style=''):
     w=QPushButton(s)
     w.setObjectName(style)
+    w.setCursor(Qt.PointingHandCursor)
     w.clicked.connect(lambda checked=False: fn())
     return w
 
@@ -94,6 +107,7 @@ def row(parent,*widgets):
 def combo(values):
     c=QComboBox()
     c.addItems(list(values))
+    c.setCursor(Qt.PointingHandCursor)
     return c
 
 def spin(lo,hi,val):
@@ -121,11 +135,15 @@ class Data(QAbstractTableModel):
     def columnCount(self,parent=QModelIndex()):return len(self.headers)
     def rowCount(self,parent=QModelIndex()):return len(self.rows)
     def headerData(self,i,orientation,role):
-        if orientation==Qt.Horizontal and role==Qt.DisplayRole:return self.headers[i]
+        if orientation==Qt.Horizontal:
+            if role==Qt.DisplayRole:return self.headers[i]
+            if role==Qt.TextAlignmentRole:return int(Qt.AlignLeft|Qt.AlignVCenter)
 
     def data(self,index,role):
-        if index.isValid() and role in (Qt.DisplayRole,Qt.ToolTipRole):
+        if not index.isValid():return None
+        if role in (Qt.DisplayRole,Qt.ToolTipRole):
             return str(self.rows[index.row()][index.column()])
+        if role==Qt.TextAlignmentRole:return int(Qt.AlignLeft|Qt.AlignVCenter)
 
     def replace(self,rows):
         self.beginResetModel()
@@ -162,6 +180,47 @@ class Grid(QTableView):
         QShortcut(QKeySequence.Copy,self,activated=self.copy).setContext(Qt.WidgetShortcut)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
+        self.empty_title='暂无数据'
+        self.empty_hint=''
+        self.empty_title_color=QColor('#4f6c82')
+        self.empty_hint_color=QColor('#7b91a4')
+
+    def set_empty(self,title,hint=''):
+        self.empty_title=str(title)
+        self.empty_hint=str(hint)
+        self.viewport().update()
+
+    def set_empty_colors(self,title,hint):
+        self.empty_title_color=QColor(title)
+        self.empty_hint_color=QColor(hint)
+        self.viewport().update()
+
+    def paintEvent(self,event):
+        super().paintEvent(event)
+        if self.items.rowCount():
+            return
+        rect=self.viewport().rect()
+        if rect.width()<180 or rect.height()<140:
+            return
+        painter=QPainter(self.viewport())
+        painter.setRenderHint(QPainter.Antialiasing,True)
+        painter.setRenderHint(QPainter.TextAntialiasing,True)
+        cx=rect.center().x(); cy=max(82,rect.center().y()-48)
+        fill=QColor(self.empty_title_color); fill.setAlpha(20)
+        painter.setPen(Qt.NoPen); painter.setBrush(fill)
+        painter.drawEllipse(cx-25,cy-25,50,50)
+        pen=QPen(self.empty_hint_color); pen.setWidth(2); pen.setCapStyle(Qt.RoundCap)
+        painter.setPen(pen)
+        for offset,length in ((-8,13),(0,18),(8,11)):
+            painter.drawLine(cx-9,cy+offset,cx-9+length,cy+offset)
+        title_font=QFont(self.font()); title_font.setPointSize(13); title_font.setWeight(QFont.DemiBold)
+        painter.setFont(title_font); painter.setPen(self.empty_title_color)
+        painter.drawText(QRect(24,cy+36,rect.width()-48,28),Qt.AlignHCenter|Qt.AlignVCenter,self.empty_title)
+        if self.empty_hint:
+            hint_font=QFont(self.font()); hint_font.setPointSize(10)
+            painter.setFont(hint_font); painter.setPen(self.empty_hint_color)
+            painter.drawText(QRect(38,cy+70,rect.width()-76,56),Qt.AlignHCenter|Qt.AlignTop|Qt.TextWordWrap,self.empty_hint)
+        painter.end()
 
     def chosen(self):
         return [self.items.rows[i.row()] for i in self.selectionModel().selectedRows()]
@@ -176,7 +235,9 @@ class Grid(QTableView):
         m.addAction('全选',self.selectAll)
         m.exec(self.viewport().mapToGlobal(pos))
 
-    def show_rows(self,rows):self.items.replace(rows)
+    def show_rows(self,rows):
+        self.items.replace(rows)
+        self.viewport().update()
 
 def iprows(records):
     return [(a,c,cfg.CITIES.get(c,CITIES.get(c,'未知')),ms) for a,c,ms in records]
@@ -222,7 +283,10 @@ class Window(QMainWindow):
             nav.addWidget(b)
             self.group.addButton(b,i)
             b.setCheckable(True)
-            if i==4:nav.addStretch()
+        nav.addStretch()
+        footer=label('本地运行 · 本地保存','caption')
+        footer.setWordWrap(True)
+        nav.addWidget(footer)
         body=QVBoxLayout()
         body.setContentsMargins(26,20,26,14)
         body.setSpacing(14)
@@ -231,6 +295,8 @@ class Window(QMainWindow):
         self.network=QLineEdit(self.options.get('network') or '默认网络')
         self.network.setMaximumWidth(160)
         self.network.setMaxLength(60)
+        self.network.setPlaceholderText('例如：家里宽带')
+        self.network.setToolTip('按回车切换网络档案；各档案独立保存测速历史。')
         self.network.editingFinished.connect(self.switch)
         row(body,self.title,None,label('网络档案','muted'),self.network,button('检查更新',self.update_check))
         self.stack=QStackedWidget()
@@ -239,9 +305,12 @@ class Window(QMainWindow):
         self.status.setWordWrap(True)
         self.cancel=button('停止任务',self.stop.set)
         self.cancel.setEnabled(False)
+        self.cancel.setToolTip('停止当前正在运行的任务')
+        self.cancel.setVisible(False)
         self.progress=QProgressBar()
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(4)
+        self.progress.setVisible(False)
         body.addWidget(self.progress)
         row(body,self.status,None,self.cancel)
         for setup in (self.home,self.speed,self.nodes,self.history,self.manage,self.preferences):
@@ -257,11 +326,17 @@ class Window(QMainWindow):
         self.active=''
         self.switch()
         self.goto(0)
+        self.apply_theme()
         if self.config_warnings:
             self.say('配置异常已恢复：'+self.config_warnings[0])
 
     def apply_theme(self):
-        self.setStyleSheet(style(bool(self.options.get('dark_mode'))))
+        dark=bool(self.options.get('dark_mode'))
+        self.setStyleSheet(style(dark))
+        title='#c1d3e2' if dark else '#4f6c82'
+        hint='#8ca6ba' if dark else '#7b91a4'
+        for grid in self.findChildren(Grid):
+            grid.set_empty_colors(title,hint)
 
     def goto(self,i):
         self.group.button(i).setChecked(True)
@@ -288,6 +363,7 @@ class Window(QMainWindow):
             self.metrics.append(value)
         row(box,label('最近一次测速 · 前 10 名','section'),None,button('查看全部',lambda:self.goto(1)),button('复测前十',self.top_test))
         self.top=Grid(IP_COLS)
+        self.top.set_empty('还没有优选结果','完成一次拉取和测速后，前 10 个入口会显示在这里。')
         box.addWidget(self.top,1)
         row(box,label('按 HTTPS 耗时排序，切换网络档案可分别查看历史。','muted'),None,button('导入旧版记录',self.migrate))
 
@@ -307,10 +383,12 @@ class Window(QMainWindow):
             None,button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
         self.search=QLineEdit()
         self.search.setPlaceholderText('搜索 IP、COLO 或城市')
+        self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         self.result_count=label('','muted')
         row(box,self.search,self.result_count,None,button('导出 CSV',self.export),button('复测选中',self.retest),button('带入节点检测',self.preview,'primary'))
         self.results=Grid(IP_COLS)
+        self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
         box.addWidget(self.results,1)
 
     def nodes(self,box):
@@ -324,9 +402,11 @@ class Window(QMainWindow):
         self.node_mode.currentIndexChanged.connect(self.mode_changed)
         self.exit_filter=QLineEdit()
         self.exit_filter.setPlaceholderText('按入口、出口地区或状态筛选')
+        self.exit_filter.setClearButtonEnabled(True)
         self.exit_filter.textChanged.connect(self.refresh_nodes)
         row(box,self.exit_filter,None,button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
         self.nodes_table=Grid(['节点 / 入口','COLO','HTTPS ms','出口 IP','地区','查询 ms','状态'])
+        self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         box.addWidget(self.nodes_table,1)
         self.detail=label('选择记录查看服务响应。网络可达不代表服务已解锁。','muted')
         self.detail.setWordWrap(True)
@@ -335,15 +415,23 @@ class Window(QMainWindow):
         self.nodes_table.selectionModel().selectionChanged.connect(self.details)
 
     def history(self,box):
-        row(box,label('所有网络 · 按批次保存','section'),None,button('备份数据库',self.backup),
-            button('导入 v1.0',self.migrate),button('打开选中批次',self.restore,'primary'))
+        self.open_history_button=button('打开选中批次',self.restore,'primary')
+        self.open_history_button.setEnabled(False)
+        self.open_history_button.setToolTip('查看选中的测速批次或节点检测历史')
+        row(box,label('全部记录 · 测速批次与节点检测','section'),None,button('备份数据库',self.backup),
+            button('导入 v1.0',self.migrate),self.open_history_button)
         self.history_kind=combo(['全部记录','测速批次','节点检测'])
+        self.history_kind.setMinimumWidth(126)
+        self.history_kind.setToolTip('筛选记录类型')
         self.history_search=QLineEdit()
         self.history_search.setPlaceholderText('搜索网络、域名、操作或检测状态')
+        self.history_search.setClearButtonEnabled(True)
         self.history_kind.currentIndexChanged.connect(self.render_history)
         self.history_search.textChanged.connect(self.render_history)
         row(box,self.history_kind,self.history_search)
-        self.timeline=Grid(['时间','网络档案','对象','类型','总数','成功'])
+        self.timeline=Grid(['时间','网络档案','域名 / 服务','类型','总数','成功'])
+        self.timeline.set_empty('还没有历史记录','完成一次拉取、测速或节点检测后，记录会自动保存在这里。')
+        self.timeline.selectionModel().selectionChanged.connect(self.history_selection_changed)
         box.addWidget(self.timeline,1)
 
     def manage(self,box):
@@ -351,9 +439,11 @@ class Window(QMainWindow):
         self.view.currentIndexChanged.connect(self.data_view)
         self.lookup=QLineEdit()
         self.lookup.setPlaceholderText('搜索当前列表')
+        self.lookup.setClearButtonEnabled(True)
         self.lookup.textChanged.connect(self.data_view)
         row(box,self.view,self.lookup,None,button('启用 / 停用来源',self.toggle),button('导入 IP',self.import_ips))
         self.pool=Grid(['地址','分类','状态'])
+        self.pool.set_empty('当前列表为空','切换分类、清空搜索，或导入自己的候选 IP。')
         box.addWidget(self.pool,1)
         box.addWidget(label('地点表用于解释 COLO 代码，入口以本机测速为准。','muted'))
 
@@ -393,7 +483,7 @@ class Window(QMainWindow):
         text='将复用当前候选' if self.batch.tags else '候选池为空，点击一键优选将先拉取'
         self.summary.setText(f'{self.host.text()}   /   {self.area.currentText()}   ·   {text}')
 
-    def save(self):
+    def save(self,quiet=False):
         try:
             host=self.host.text().strip().lower()
             if len(host)>253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part) for part in host.split('.')):
@@ -406,7 +496,7 @@ class Window(QMainWindow):
                 dark_mode=dark,update_channel=channel)
             cfg.save(cfg.PREFS,self.options)
             self.apply_theme()
-            self.say('设置已保存')
+            if not quiet:self.say('设置已保存')
             self.describe()
             return True
         except (OSError,ValueError) as e:
@@ -420,7 +510,7 @@ class Window(QMainWindow):
         self.network.setText(name)
         self.input.clear()
         self.reload()
-        self.save()
+        self.save(True)
         self.say('当前网络档案 · '+name)
 
     def reload(self):
@@ -456,6 +546,7 @@ class Window(QMainWindow):
             rows.append((item[1][:19].replace('T',' '),item[2] or '默认网络',item[3],item[4],
                          item[5],item[6],item[0],'nodes',item[1]))
         rows.sort(key=lambda item:(item[8],item[6]),reverse=True)
+        total=len(rows)
         kind=self.history_kind.currentIndex()
         if kind==1:
             rows=[item for item in rows if item[7]=='speed']
@@ -464,22 +555,41 @@ class Window(QMainWindow):
         query=self.history_search.text().strip().casefold()
         if query:
             rows=[item for item in rows if query in ' '.join(str(value) for value in item[:6]).casefold()]
+        if not total:
+            self.timeline.set_empty('还没有历史记录','完成一次拉取、测速或节点检测后，记录会自动保存在这里。')
+        elif not rows:
+            self.timeline.set_empty('没有符合条件的记录','调整类型筛选或清空搜索关键词后重试。')
         self.timeline.show_rows(rows)
+        if hasattr(self,'open_history_button'):
+            self.open_history_button.setEnabled(False)
+
+    def history_selection_changed(self,*_):
+        if hasattr(self,'open_history_button'):
+            self.open_history_button.setEnabled(bool(self.timeline.chosen()))
 
     def filter(self):
         text=self.search.text().strip().casefold()
         rows=[r for r in iprows(self.last.rows) if not text or text in str(r).casefold()]
+        if not self.last.rows:
+            self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
+        elif not rows:
+            self.results.set_empty('没有匹配的入口','调整搜索关键词后重试。')
         self.results.show_rows(rows)
         self.result_count.setText(f'{len(rows)} / {len(self.last.rows)} 条')
 
     def data_view(self):
         i=self.view.currentIndex()
         text=self.lookup.text().strip().lower()
-        if i==0:rows=[(a,'、'.join(sorted(groups)),'候选') for a,groups in self.batch.tags.items()]
-        elif i==1:rows=[(u,d['group'],'启用' if d['enabled'] else '停用') for u,d in self.sources.items()]
-        else:rows=[(c,regions.COUNTRIES.get(c,'—'),cfg.CITIES.get(c,name)) for c,name in CITIES.items()]
+        if i==0:all_rows=[(a,'、'.join(sorted(groups)),'候选') for a,groups in self.batch.tags.items()]
+        elif i==1:all_rows=[(u,d['group'],'启用' if d['enabled'] else '停用') for u,d in self.sources.items()]
+        else:all_rows=[(c,regions.COUNTRIES.get(c,'—'),cfg.CITIES.get(c,name)) for c,name in CITIES.items()]
         self.pool.items.headers=[['IP 与端口','来源','状态'],['来源 URL','地区','状态'],['COLO','国家 / 地区','地点']][i]
-        self.pool.show_rows(r for r in rows if not text or text in str(r).lower())
+        rows=[r for r in all_rows if not text or text in str(r).lower()]
+        if not all_rows:
+            self.pool.set_empty('当前列表为空','切换分类、清空搜索，或导入自己的候选 IP。')
+        elif not rows:
+            self.pool.set_empty('没有匹配的数据','调整搜索关键词或切换分类后重试。')
+        self.pool.show_rows(rows)
 
     def toggle(self):
         if self.worker:return
@@ -570,7 +680,7 @@ class Window(QMainWindow):
 
     def start(self,mode,arg=None):
         if self.worker:return self.say('请先等待当前任务结束')
-        if not self.save():return
+        if not self.save(True):return
         if mode=='官方随机':arg=(self.count.value(),4+2*self.version.currentIndex(),self.port.value())
         source=self.batch
         if isinstance(arg,jobs.Batch):
@@ -589,14 +699,14 @@ class Window(QMainWindow):
 
     def update_check(self):
         if self.worker:return self.say('当前任务进行中，请稍后检查更新')
-        if self.save():
+        if self.save(True):
             proxy=self.options['proxy']
             channel='preview' if self.channel.currentIndex()==1 else 'stable'
             self.request('检查更新',lambda:wb.check_update(proxy,self.stop,channel))
 
     def install_core(self):
         if self.worker:return self.say('当前任务进行中，请稍后安装内核')
-        if self.save():
+        if self.save(True):
             proxy=self.options['proxy']
             self.request('安装内核',lambda:core_setup.install(proxy,self.stop))
 
@@ -640,7 +750,12 @@ class Window(QMainWindow):
 
     def refresh_nodes(self):
         query=self.exit_filter.text().strip().lower()
-        self.nodes_table.show_rows(r for r in self.node_rows.values() if query in str(r[:7]).lower())
+        rows=[r for r in self.node_rows.values() if query in str(r[:7]).lower()]
+        if self.node_rows and not rows:
+            self.nodes_table.set_empty('没有匹配的节点','调整筛选关键词后重试。')
+        elif not self.node_rows:
+            self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
+        self.nodes_table.show_rows(rows)
 
     def details(self):
         selected=self.nodes_table.chosen()
@@ -660,7 +775,7 @@ class Window(QMainWindow):
         self.say(f'已导入 {len(lines)} 条，请开始检测')
 
     def run_nodes(self):
-        if self.worker or not self.save():return
+        if self.worker or not self.save(True):return
         exe=self.options['core']
         items=[]
         originals={}
@@ -719,7 +834,9 @@ class Window(QMainWindow):
         self.host.setEnabled(False)
         self.node_mode.setEnabled(False)
         self.cancel.setEnabled(True)
+        self.cancel.setVisible(True)
         self.progress.setRange(0,0)
+        self.progress.setVisible(True)
         self.say(kind+'中…')
         self.attempted=0
         def run():
@@ -761,8 +878,10 @@ class Window(QMainWindow):
                 self.host.setEnabled(True)
                 self.node_mode.setEnabled(True)
                 self.cancel.setEnabled(False)
+                self.cancel.setVisible(False)
                 self.progress.setRange(0,100)
                 self.progress.setValue(0 if error or self.stop.is_set() else 100)
+                self.progress.setVisible(False)
                 if kind=='节点检测':
                     for r in self.node_rows.values():
                         if r[6] in ('检测中','排队中'):r[6]='已停止' if self.stop.is_set() else '未完成'
@@ -788,7 +907,7 @@ class Window(QMainWindow):
                     self.open_history(*result)
                 elif kind in ('安装内核','回滚内核'):
                     self.core.setText(str(result))
-                    if self.save():self.say('Xray 内核已就绪')
+                    if self.save(True):self.say('Xray 内核已就绪')
                 elif kind in ('迁移','备份'):
                     self.reload()
                     self.say(result)
@@ -800,7 +919,7 @@ class Window(QMainWindow):
             self.say('正在停止，请等待任务退出后再次关闭')
             event.ignore()
         else:
-            self.save()
+            self.save(True)
             event.accept()
 
 if __name__=='__main__':

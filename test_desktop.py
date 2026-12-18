@@ -187,18 +187,18 @@ class Preview(unittest.TestCase):
         stop=threading.Event()
         releases=[
             dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.1.0-alpha.3',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.1.0-alpha.4',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.1.0-alpha.4',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.1.0-alpha.5',prerelease=True,draft=False,body='new'),
             dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.1.0-alpha.4',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.1.0-alpha.5',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.1.0-alpha.4'
+        tag='v1.1.0-alpha.5'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -307,6 +307,54 @@ class Preview(unittest.TestCase):
         self.assertTrue(list(root.glob('history.sqlite3.corrupt-*')))
         self.assertTrue(any('历史数据库损坏' in item for item in self.w.config_warnings))
         self.assertEqual(self.w.db.history(),[])
+
+    def test_navigation_and_idle_controls(self):
+        w=self.w
+        data_button=w.group.button(4)
+        settings_button=w.group.button(5)
+        self.assertGreater(settings_button.y(),data_button.y())
+        self.assertLess(settings_button.y()-data_button.y(),80)
+        self.assertFalse(w.cancel.isVisible())
+        self.assertFalse(w.progress.isVisible())
+        self.assertFalse(w.open_history_button.isEnabled())
+        self.assertEqual(w.timeline.empty_title,'还没有历史记录')
+
+    def test_history_selection_and_empty_filter(self):
+        w=self.w
+        self.run_job('一键优选')
+        self.assertEqual(len(w.timeline.items.rows),1)
+        self.assertFalse(w.open_history_button.isEnabled())
+        w.timeline.selectRow(0)
+        app.processEvents()
+        self.assertTrue(w.open_history_button.isEnabled())
+        w.history_search.setText('不存在的记录')
+        app.processEvents()
+        self.assertEqual(w.timeline.empty_title,'没有符合条件的记录')
+        self.assertFalse(w.open_history_button.isEnabled())
+        w.history_search.setText('')
+        app.processEvents()
+        self.assertEqual(len(w.timeline.items.rows),1)
+
+    def test_task_controls_visible_while_running(self):
+        w=self.w
+        with patch.object(d.downloads,'fetch',side_effect=lambda u,p,s:(s.wait(.2),[])):
+            w.start('拉取')
+            app.processEvents()
+            self.assertTrue(w.cancel.isVisible())
+            self.assertTrue(w.cancel.isEnabled())
+            self.assertTrue(w.progress.isVisible())
+            w.stop.set()
+            self.wait()
+        self.assertFalse(w.cancel.isVisible())
+        self.assertFalse(w.progress.isVisible())
+
+    def test_quiet_save_keeps_status(self):
+        w=self.w
+        w.status.setText('保持状态')
+        self.assertTrue(w.save(True))
+        self.assertEqual(w.status.text(),'保持状态')
+        self.assertTrue(w.save())
+        self.assertEqual(w.status.text(),'设置已保存')
 
     def test_screens(self):
         self.run_job('一键优选')

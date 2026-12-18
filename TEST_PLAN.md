@@ -1,3 +1,9 @@
+# v1.1.0-alpha.4
+
+Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，21 项全部通过。新增检查：设置导航与主导航连续排列、空闲时停止按钮和进度条隐藏、未选择历史时主按钮禁用、选择后启用、筛选无结果空状态、任务运行时控制按钮出现并在结束后隐藏、自动保存静默和显式保存提示。
+
+离屏截图复核浅色/深色历史页，空表格显示居中图标、标题与引导文字；按钮、表头、搜索框和底部区域对齐正常。离屏截图环境中文字形显示为方框，无法据此检查字体效果，真实 Windows 字体渲染需在实机复核。`build_preview.py` 成功生成 `CF-Toolbox-v1.1.0-alpha.4-Windows-x64.zip`，打包运行库执行 `desktop.py --self-test` 退出码 0；其余模拟、回环和旧版测试证据沿用 alpha.3。
+
 # v1.1.0-alpha.3
 
 Windows x64 源码与打包环境使用 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，17 项全部通过。覆盖：测速复用与重启、异步历史恢复、节点检测脱敏历史及筛选、主题与更新通道持久化、损坏配置与历史数据库隔离、稳定/预览更新及 SHA-256、Xray 下载入口与回滚、Windows 安装清单路径与摘要校验、清理预览更新文件、六页渲染和任务取消。

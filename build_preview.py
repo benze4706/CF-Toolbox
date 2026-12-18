@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parent
 DEST=ROOT/'dist'
 APP=DEST/'staging'
-NAME='CF-Toolbox-v1.1.0-alpha.3'
+NAME='CF-Toolbox-v1.1.0-alpha.4'
 WHEELS={
 'PySide6_Essentials-6.8.3-cp39-abi3-win_amd64.whl':'3c0fae5550aff69f2166f46476c36e0ef56ce73d84829eac4559770b0c034b07',
 'shiboken6-6.8.3-cp39-abi3-win_amd64.whl':'bca3a94513ce9242f7d4bbdca902072a1631888e0aa3a8711a52cc5dbe93588f'}
