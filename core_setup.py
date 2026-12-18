@@ -54,6 +54,31 @@ def install(proxy,stop):
         return str(target)
 
 
+def rollback():
+    """Switch back to the validated previous Xray binary, keeping the current one as backup."""
+    dest=ROOT/'bin'/'xray'
+    active=dest/'xray.exe'
+    previous=dest/'xray.previous.exe'
+    if not previous.is_file():
+        raise ValueError('没有可回滚的 Xray 内核')
+    test=subprocess.run([str(previous),'version'],timeout=10,capture_output=True,
+        creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    if test.returncode or b'Xray' not in test.stdout:
+        raise ValueError('备份内核校验失败，已保留当前内核')
+    hold=dest/'xray.rollback.tmp'
+    if active.exists():
+        os.replace(active,hold)
+    try:
+        os.replace(previous,active)
+    except OSError:
+        if hold.exists() and not active.exists():
+            os.replace(hold,active)
+        raise
+    if hold.exists():
+        os.replace(hold,previous)
+    return str(active)
+
+
 def setup(win,path,app):
     proxy=app.options['proxy']
     dialog=tk.Toplevel(win)

@@ -6,6 +6,7 @@ import threading
 import time
 import unittest
 import uuid
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +14,8 @@ os.environ.setdefault('QT_QPA_PLATFORM','offscreen')
 import desktop as d
 import workbench as wb
 import probe
+import cleanup_data
+import core_setup
 
 app=d.QApplication.instance() or d.QApplication([])
 app.setStyle('Fusion')
@@ -79,6 +82,7 @@ class Preview(unittest.TestCase):
         self.assertEqual(len(self.w.timeline.items.rows),2)
         self.w.timeline.selectRow(1)
         self.w.restore()
+        self.wait()
         self.assertEqual(self.w.stack.currentIndex(),1)
 
     def test_migration(self):
@@ -119,6 +123,7 @@ class Preview(unittest.TestCase):
             self.assertEqual(path.read_bytes(),b'test')
 
     def test_older(self):
+        self.w.channel.setCurrentIndex(0)
         with patch.object(d.downloads,'download',return_value=b'{"tag_name":"v1.0"}'):
             self.w.update_check()
             self.wait()
@@ -140,6 +145,19 @@ class Preview(unittest.TestCase):
         (source/'a').write_bytes(b'changed')
         with self.assertRaises(ValueError):install_preview.install(source,self.p/'bad',lambda *_:None)
         self.assertFalse((self.p/'bad').exists())
+        (source/'package.json').write_text(json.dumps({'a':'not-a-sha256'}))
+        with self.assertRaises(ValueError):install_preview.install(source,self.p/'bad2',lambda *_:None)
+        (source/'a').write_bytes(b'test')
+        (source/'package.json').write_text(json.dumps({'a':hashlib.sha256(b'test').hexdigest()}))
+        old=Path.cwd()
+        try:
+            os.chdir(self.p)
+            install_preview.install(Path('payload'),Path('relative install')/'CF',lambda *_:None)
+        finally:
+            os.chdir(old)
+        self.assertEqual((self.p/'relative install'/'CF'/'a').read_bytes(),b'test')
+        (source/'package.json').write_text(json.dumps({'../escape':hashlib.sha256(b'test').hexdigest()}))
+        with self.assertRaises(ValueError):install_preview.install(source,self.p/'bad3',lambda *_:None)
 
     def test_invalid_domain(self):
         self.w.host.setText('invalid.example/abc')
@@ -164,6 +182,131 @@ class Preview(unittest.TestCase):
             app.processEvents()
             self.assertTrue(wizard.path.text().endswith('CF-Toolbox-Preview'))
             wizard.close()
+
+    def test_preview_update_channel(self):
+        stop=threading.Event()
+        releases=[
+            dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
+            dict(tag_name='v1.1.0-alpha.3',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.1.0-alpha.4',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
+        ]
+        data=json.dumps(releases).encode()
+        with patch.object(wb.downloads,'download',return_value=data):
+            tag,newer,body=wb.check_update('system',stop,'preview')
+        self.assertEqual((tag,newer,body),('v1.1.0-alpha.4',True,'new'))
+        self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
+        self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
+        self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
+        tag='v1.1.0-alpha.4'
+        name=f'CF-Toolbox-{tag}-Windows-x64.zip'
+        url=wb.PROJECT+'/releases/download/'+tag+'/'+name
+        digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
+        meta=json.dumps(dict(tag_name=tag,prerelease=True,draft=False,
+            assets=[dict(browser_download_url=url,digest=digest)])).encode()
+        with patch.object(wb.downloads,'download',side_effect=[meta,b'preview']):
+            path=wb.get_asset(tag,True,'system',stop,self.p/'updates')
+        self.assertEqual(path.read_bytes(),b'preview')
+
+    def test_node_history_and_filter(self):
+        w=self.w
+        w.node_mode.setCurrentIndex(1)
+        w.core.setText(__file__)
+        uid=str(uuid.uuid4())
+        w.input.setPlainText(f'vless://{uid}@example.org:443?security=tls&type=ws')
+        def fake_run(items,exe,services,stop,events):
+            for label,_ in items:
+                events.put(('running',[label]))
+                events.put(('row',[label,'1.1.1.1','HKG','Example Org',77,'']+['未测']*len(d.node_engine.SERVICES)))
+            events.put(('done',None))
+        with patch('node_engine.run',side_effect=fake_run):
+            w.run_nodes()
+            self.wait()
+        runs=w.db.node_history(w.active)
+        self.assertEqual(len(runs),1)
+        self.assertEqual(runs[0][5:7],(1,1))
+        self.assertNotIn(uid.encode(),w.db.file.read_bytes())
+        w.history_kind.setCurrentIndex(2)
+        app.processEvents()
+        self.assertEqual(len(w.timeline.items.rows),1)
+        w.history_search.setText('不存在的网络')
+        app.processEvents()
+        self.assertEqual(len(w.timeline.items.rows),0)
+        w.history_search.setText('节点检测')
+        app.processEvents()
+        self.assertEqual(len(w.timeline.items.rows),1)
+        w.timeline.selectRow(0)
+        w.restore()
+        app.processEvents()
+        self.assertEqual(w.stack.currentIndex(),2)
+        self.assertEqual(len(w.node_rows),1)
+        self.assertFalse(w.live)
+        self.assertIn('不包含原始分享链接',w.detail.text())
+
+    def test_theme_channel_and_config_recovery(self):
+        w=self.w
+        w.theme.setCurrentIndex(1)
+        w.channel.setCurrentIndex(1)
+        self.assertTrue(w.save())
+        self.assertIn('#0d1b2a',w.styleSheet())
+        w.close()
+        w=d.Window()
+        self.assertEqual((w.theme.currentIndex(),w.channel.currentIndex()),(1,1))
+        self.assertIn('#0d1b2a',w.styleSheet())
+        w.close()
+        data_root=self.p/'Data'
+        (data_root/'settings.json').write_text('{bad',encoding='utf8')
+        (data_root/'sources.json').write_text('[]',encoding='utf8')
+        w=d.Window()
+        self.w=w
+        self.assertEqual(w.host.text(),'www.cloudflare.com')
+        self.assertGreaterEqual(len(w.config_warnings),2)
+        self.assertTrue(list(data_root.glob('settings.json.corrupt-*')))
+        self.assertTrue(list(data_root.glob('sources.json.corrupt-*')))
+        self.assertIsInstance(json.loads((data_root/'settings.json').read_text('utf8')),dict)
+        self.assertIsInstance(json.loads((data_root/'sources.json').read_text('utf8')),dict)
+
+    def test_kernel_controls_and_rollback(self):
+        w=self.w
+        target=str(self.p/'xray.exe')
+        with patch.object(d.core_setup,'install',return_value=target):
+            w.install_core()
+            self.wait()
+        self.assertEqual(w.core.text(),target)
+        rolled=str(self.p/'xray.previous.exe')
+        with patch.object(d.core_setup,'rollback',return_value=rolled):
+            w.rollback_core()
+            self.wait()
+        self.assertEqual(w.core.text(),rolled)
+        dest=self.p/'kernel'/'bin'/'xray'
+        dest.mkdir(parents=True)
+        (dest/'xray.exe').write_bytes(b'current')
+        (dest/'xray.previous.exe').write_bytes(b'previous')
+        fake=SimpleNamespace(returncode=0,stdout=b'Xray 1.0')
+        with patch.object(core_setup,'ROOT',self.p/'kernel'),patch.object(core_setup.subprocess,'run',return_value=fake):
+            core_setup.rollback()
+        self.assertEqual((dest/'xray.exe').read_bytes(),b'previous')
+        self.assertEqual((dest/'xray.previous.exe').read_bytes(),b'current')
+
+    def test_cleanup_removes_preview_updates(self):
+        root=self.p/'cleanup'
+        updates=root/'Updates'
+        updates.mkdir(parents=True)
+        names=['CF-Toolbox-v1.1.0-alpha.3-Setup-x64.exe','CF-Toolbox-v1.1.0-Windows-x64.zip',
+               'CF-Toolbox-v1.1.0-alpha.4-Setup-x64.part','keep.txt']
+        for name in names:(updates/name).write_bytes(b'x')
+        cleanup_data.clean(root)
+        self.assertEqual(sorted(p.name for p in updates.iterdir()),['keep.txt'])
+
+    def test_history_database_recovery(self):
+        self.w.close()
+        root=self.p/'Data'
+        (root/'history.sqlite3').write_bytes(b'not a sqlite database')
+        self.w=d.Window()
+        self.assertTrue(self.w.db.recovered)
+        self.assertTrue(list(root.glob('history.sqlite3.corrupt-*')))
+        self.assertTrue(any('历史数据库损坏' in item for item in self.w.config_warnings))
+        self.assertEqual(self.w.db.history(),[])
 
     def test_screens(self):
         self.run_job('一键优选')

@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,22 +14,41 @@ from PySide6.QtWidgets import (QApplication,QWizard,QWizardPage,QLineEdit,QLabel
 BASE=Path(__file__).resolve().parent
 
 def install(source, dest, progress):
+    source=source.resolve()
     dest=dest.resolve()
     if source==dest or source in dest.parents:
         raise ValueError('请选择解压目录以外的位置')
     if dest.exists():
         raise ValueError('目标目录已存在。为保留旧文件，请指定新目录。')
-    files=json.loads((source/'package.json').read_text('utf8'))
+    try:
+        files=json.loads((source/'package.json').read_text('utf8'))
+    except (OSError,ValueError) as exc:
+        raise ValueError('安装清单无效') from exc
+    if not isinstance(files,dict) or not files:
+        raise ValueError('安装清单为空或格式错误')
+    if any(not isinstance(name,str) or not isinstance(digest,str)
+           or not re.fullmatch(r'[0-9a-f]{64}',digest) for name,digest in files.items()):
+        raise ValueError('安装清单包含无效文件名或校验值')
     dest.parent.mkdir(parents=True,exist_ok=True)
-    if shutil.disk_usage(dest.parent).free<sum((source/p).stat().st_size for p in files):
-        raise OSError('可用空间不足')
     with tempfile.TemporaryDirectory(dir=dest.parent) as staging:
-        tree=Path(staging)/'app'
+        tree=(Path(staging)/'app').resolve()
+        validated=[]
+        total=0
         for index,(name,digest) in enumerate(files.items()):
-            src=(source/name).resolve()
-            target=(tree/name).resolve()
-            if source not in src.parents or tree not in target.parents or name=='portable.flag':
+            try:
+                src=(source/name).resolve(strict=True)
+                target=(tree/name).resolve()
+            except (OSError,ValueError) as exc:
+                raise ValueError('清单中含无效文件路径') from exc
+            if (source not in src.parents or tree not in target.parents or not src.is_file()
+                    or name=='portable.flag'):
                 raise ValueError('清单中含无效文件路径')
+            validated.append((name,digest,src,target))
+            total+=src.stat().st_size
+        if shutil.disk_usage(dest.parent).free<total:
+            raise OSError('可用空间不足')
+        tree.mkdir(parents=True)
+        for index,(name,digest,src,target) in enumerate(validated):
             target.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(src,target)
             if hashlib.sha256(target.read_bytes()).hexdigest()!=digest:

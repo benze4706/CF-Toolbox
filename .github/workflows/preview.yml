@@ -3,6 +3,7 @@ on:
   push:
     branches: ['development/v1.1']
     paths: ['.github/workflows/preview.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -30,6 +31,14 @@ jobs:
           $runtime = (Get-ChildItem old -Directory -Recurse -Filter runtime | Select-Object -First 1).FullName
           python build_preview.py "$runtime" wheels
           if ($LASTEXITCODE) { exit 1 }
+      - name: Run desktop tests
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: ${{ github.workspace }}\dist\staging
+          QT_QPA_PLATFORM_PLUGIN_PATH: ${{ github.workspace }}\dist\staging\PySide6\plugins\platforms
+        run: python -m unittest -v test_desktop
+      - name: Build and verify installer
+        run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
           if ($LASTEXITCODE) { exit 1 }
           $target = Join-Path $env:RUNNER_TEMP '试装 预览'
@@ -40,17 +49,17 @@ jobs:
           }
           RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox-Preview_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.2') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.3') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.2/ -o dist/CF-Toolbox-v1.1.0-alpha.2-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.3/ -o dist/CF-Toolbox-v1.1.0-alpha.3-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.2-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.3-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: preview
-          path: dist/CF-Toolbox-v1.1.0-alpha.2-*
+          path: dist/CF-Toolbox-v1.1.0-alpha.3-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -65,4 +74,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          gh release create v1.1.0-alpha.2 --target "$GITHUB_SHA" --prerelease --title "CF Toolbox v1.1.0-alpha.2 · Windows 预览版" --notes "新增自选安装目录、系统卸载入口、检查更新和按网络保存的测速历史。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。检查更新仅跟踪稳定版。" CF-Toolbox-*
+          tag="v1.1.0-alpha.3"
+          title="CF Toolbox v1.1.0-alpha.3 · Windows 预览版"
+          notes="新增节点检测历史、深色主题、稳定/预览更新通道、Xray 内核回滚和配置/历史库损坏隔离。修复 Windows 安装器对临时短路径的误拒绝。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。"
+          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"
+            gh release edit "$tag" --title "$title" --notes "$notes" --prerelease --repo "$GH_REPO"
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes" CF-Toolbox-* --repo "$GH_REPO"
+          fi

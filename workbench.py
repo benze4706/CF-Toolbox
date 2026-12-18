@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import downloads
 import jobs
@@ -16,9 +17,29 @@ import storage
 from tasks import guard
 
 BASE = Path(__file__).resolve().parent
-VERSION = "1.1.0-alpha.2"
+VERSION = "1.1.0-alpha.3"
 PROJECT = "https://github.com/benze4706/CF-Toolbox"
 API = "https://api.github.com/repos/benze4706/CF-Toolbox/releases/latest"
+RELEASES = "https://api.github.com/repos/benze4706/CF-Toolbox/releases?per_page=30"
+TAG_API = "https://api.github.com/repos/benze4706/CF-Toolbox/releases/tags/{}"
+_VERSION = re.compile(r"v?(\d+)\.(\d+)(?:\.(\d+))?(?:-(alpha|beta|rc)\.(\d+))?")
+
+
+def version_key(tag):
+    """Comparable semantic version key for stable and alpha/beta/rc tags."""
+    match = _VERSION.fullmatch(str(tag or ""))
+    if not match:
+        raise ValueError("无法识别版本号")
+    major, minor, patch, stage, number = match.groups()
+    base = (int(major), int(minor), int(patch or 0))
+    if stage:
+        return base + (0, {"alpha": 0, "beta": 1, "rc": 2}[stage], int(number))
+    return base + (1, 0, 0)
+
+
+def is_prerelease(tag):
+    match = _VERSION.fullmatch(str(tag or ""))
+    return bool(match and match.group(4))
 
 
 def init_data():
@@ -32,23 +53,36 @@ def init_data():
     return root, portable
 
 
-def check_update(proxy, stop):
-    release = json.loads(downloads.download(API, proxy, stop))
+def check_update(proxy, stop, channel="stable"):
+    if channel not in ("stable", "preview"):
+        raise ValueError("无效更新通道")
+    if channel == "stable":
+        release = json.loads(downloads.download(API, proxy, stop))
+        if not isinstance(release, dict) or release.get("draft") or release.get("prerelease"):
+            raise ValueError("无法识别稳定版版本号")
+        candidates = [release]
+    else:
+        releases = json.loads(downloads.download(RELEASES, proxy, stop))
+        if not isinstance(releases, list):
+            raise ValueError("无法读取预览版列表")
+        candidates = [item for item in releases if isinstance(item, dict)
+                      and not item.get("draft") and _VERSION.fullmatch(str(item.get("tag_name") or ""))]
+        if not candidates:
+            raise ValueError("没有可用的预览版")
+    release = max(candidates, key=lambda item: version_key(item["tag_name"]))
     tag = release.get("tag_name", "")
-    match = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", tag)
-    if not match or release.get("draft") or release.get("prerelease"):
-        raise ValueError("无法识别稳定版版本号")
-    target = tuple(map(int, match.groups(default="0")))
-    current = tuple(map(int, VERSION.split("-")[0].split(".")))
-    newer = target > current or (target == current and "-" in VERSION)
+    target = version_key(tag)
+    if channel == "stable" and is_prerelease(tag):
+        raise ValueError("稳定版通道收到预览版")
+    newer = target > version_key(VERSION)
     return tag, newer, str(release.get("body") or "")[:4000]
 
 
 def get_asset(tag, portable, proxy, stop, folder):
-    if not re.fullmatch(r"v?\d+\.\d+(?:\.\d+)?", tag):
-        raise ValueError("无效版本")
-    release = json.loads(downloads.download(API, proxy, stop))
-    if release.get("tag_name") != tag or release.get("prerelease") or release.get("draft"):
+    version_key(tag)
+    release = json.loads(downloads.download(TAG_API.format(quote(tag, safe="")), proxy, stop))
+    if (not isinstance(release, dict) or release.get("tag_name") != tag or release.get("draft")
+            or bool(release.get("prerelease")) != is_prerelease(tag)):
         raise ValueError("发行信息已变化，请重新检查")
     suffix = "Windows-x64.zip" if portable else "Setup-x64.exe"
     name = f"CF-Toolbox-{tag}-{suffix}"
@@ -75,6 +109,14 @@ def get_asset(tag, portable, proxy, stop, folder):
 class Archive:
     def __init__(self, root):
         self.file = root / "history.sqlite3"
+        self.recovered = ''
+        try:
+            self._ensure()
+        except sqlite3.DatabaseError:
+            self.recovered = self._quarantine()
+            self._ensure()
+
+    def _ensure(self):
         with closing(self.connect()) as con:
             con.executescript("""
                 CREATE TABLE IF NOT EXISTS batches(
@@ -82,8 +124,31 @@ class Archive:
                     network TEXT, host TEXT, mode TEXT, payload TEXT,
                     count INTEGER, valid INTEGER);
                 CREATE INDEX IF NOT EXISTS recent ON batches(network,stamp DESC);
-                PRAGMA user_version=1;
+                CREATE TABLE IF NOT EXISTS node_runs(
+                    id INTEGER PRIMARY KEY, token TEXT UNIQUE, stamp TEXT,
+                    network TEXT, services TEXT, payload TEXT,
+                    count INTEGER, succeeded INTEGER);
+                CREATE INDEX IF NOT EXISTS node_recent ON node_runs(network,stamp DESC);
+                PRAGMA user_version=2;
             """)
+
+    def _quarantine(self):
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+        for index in range(100):
+            suffix = '' if index == 0 else f'-{index}'
+            target = self.file.with_name(f'{self.file.name}.corrupt-{stamp}{suffix}')
+            if target.exists():
+                continue
+            moved = []
+            for extension in ('', '-wal', '-shm', '-journal'):
+                source = self.file.with_name(self.file.name + extension)
+                destination = target.with_name(target.name + extension)
+                if source.exists():
+                    os.replace(source, destination)
+                    moved.append(str(destination))
+            if moved:
+                return moved[0]
+        return ''
 
     def connect(self):
         return sqlite3.connect(self.file, timeout=5)
@@ -142,4 +207,53 @@ class Archive:
     def backup(self, path):
         with closing(self.connect()) as source, closing(sqlite3.connect(path)) as target:
             source.backup(target)
+
+    def save_nodes(self, run_id, network, rows, services):
+        """Store sanitized node results only; raw share links and templates never enter SQLite."""
+        cleaned = [[str(value) for value in list(row)[:8]] for row in rows]
+        cleaned = [row + [''] * (8 - len(row)) for row in cleaned]
+        order = [name for name in services if isinstance(name, str)]
+        payload = json.dumps(dict(rows=cleaned, services=order), ensure_ascii=False)
+        stamp = datetime.now().isoformat(timespec="microseconds")
+        succeeded = sum(1 for row in cleaned if row[6] == '成功')
+        with closing(self.connect()) as con, con:
+            return con.execute(
+                "INSERT OR IGNORE INTO node_runs VALUES(NULL,?,?,?,?,?,?,?)",
+                (str(run_id), stamp, network or '默认网络', json.dumps(order, ensure_ascii=False),
+                 payload, len(cleaned), succeeded)).rowcount
+
+    def node_history(self, network=None):
+        sql = "SELECT id,stamp,network,services,count,succeeded FROM node_runs"
+        args = ()
+        if network:
+            sql += " WHERE network=?"
+            args = (network,)
+        with closing(self.connect()) as con:
+            rows = con.execute(sql + " ORDER BY stamp DESC,id DESC", args).fetchall()
+        result = []
+        for key, stamp, profile, services, count, succeeded in rows:
+            try:
+                names = json.loads(services)
+                label = '、'.join(str(name) for name in names if name) or '仅出口查询'
+            except (TypeError, ValueError):
+                label = '仅出口查询'
+            result.append((key, stamp, profile, label, '节点检测', count, succeeded))
+        return result
+
+    def load_nodes(self, key):
+        with closing(self.connect()) as con:
+            row = con.execute(
+                "SELECT payload,network,services,stamp FROM node_runs WHERE id=?", (key,)).fetchone()
+        if not row:
+            raise ValueError('节点历史不存在')
+        payload, network, services, stamp = row
+        try:
+            data = json.loads(payload)
+            rows = data['rows']
+            if not isinstance(rows, list) or any(not isinstance(item, list) for item in rows):
+                raise ValueError
+            return dict(rows=[[str(value) for value in item[:8]] for item in rows],
+                        services=json.loads(services), network=network, stamp=stamp)
+        except (TypeError, ValueError, KeyError):
+            raise ValueError('节点历史已损坏，无法打开') from None
 

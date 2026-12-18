@@ -5,7 +5,9 @@ import queue
 import re
 import sys
 import threading
+import uuid
 from pathlib import Path
+from string import Template
 from PySide6.QtCore import Qt, QTimer, QUrl, QAbstractTableModel, QModelIndex
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -23,32 +25,50 @@ PAGES = ['工作台','优选测速','节点检测','历史记录','数据管理'
 AREAS = {'全球':'全球','亚洲':'亚洲','新加坡':'sg','香港':'hk','日本':'jp','韩国':'kr','台湾':'tw','美国':'us'}
 CITIES = json.loads((wb.BASE/'colo-cities.json').read_text('utf8'))
 IP_COLS = ['IP 与端口','实测入口','城市','HTTPS ms']
-STYLE = """
-QWidget {color:#193047; font-size:14px; font-family:"Microsoft YaHei UI","Noto Sans CJK SC"; }
-QWidget#base {background:#f4f7fb;}
-QFrame#rail {background:#122c43;border-radius:0;}
-QLabel#brand {color:white;font-weight:700;font-size:20px;}
-QLabel#muted {color:#688094;font-size:13px;}
+PALETTES={
+    False:dict(base='#f4f7fb',text='#193047',rail='#122c43',brand='#ffffff',muted='#688094',accent='#00796c',
+        card='#ffffff',border='#dbe5ee',input='#ffffff',input_border='#cedbe7',hover='#e9f3fa',
+        primary='#00796c',primary_hover='#00685f',nav_text='#d5e4ed',nav_hover='#21425a',nav_active='#0a746d',
+        disabled_text='#8393a3',disabled_bg='#edf2f6',table='#ffffff',alt='#f7fafc',sel_bg='#d1f3eb',sel_text='#004c49',
+        header='#e8eff6',header_text='#435e75',progress='#dde9ef',progress_chunk='#008877'),
+    True:dict(base='#0d1b2a',text='#e6eef6',rail='#07131f',brand='#f5fbff',muted='#9bb0c2',accent='#50d8c8',
+        card='#132a3d',border='#29445a',input='#102536',input_border='#34546c',hover='#1b4059',
+        primary='#008f82',primary_hover='#00a396',nav_text='#c7dce9',nav_hover='#17374e',nav_active='#007f75',
+        disabled_text='#6f889d',disabled_bg='#172a3b',table='#122638',alt='#183147',sel_bg='#0b5e59',sel_text='#efffff',
+        header='#1d3b52',header_text='#bfd6e8',progress='#203b50',progress_chunk='#2bc4b5'),
+}
+STYLE_TEMPLATE=Template("""
+QWidget {color:$text; font-size:14px; font-family:"Microsoft YaHei UI","Noto Sans CJK SC"; }
+QWidget#base {background:$base;}
+QFrame#rail {background:$rail;border-radius:0;}
+QLabel#brand {color:$brand;font-weight:700;font-size:20px;}
+QLabel#muted {color:$muted;font-size:13px;}
 QLabel#title {font-size:25px;font-weight:700;}
-QLabel#metric {font-size:26px;font-weight:700;color:#00796c;}
+QLabel#metric {font-size:26px;font-weight:700;color:$accent;}
 QLabel#section {font-size:17px;font-weight:600;}
-QLabel#caption {color:#b6cbdc;font-size:13px;}
-QFrame#card {background:white;border:1px solid #dbe5ee;border-radius:12px;}
-QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:white;border:1px solid #cedbe7;border-radius:7px;padding:7px 11px;min-height:20px;}
-QPushButton:hover {background:#e9f3fa;}
-QPushButton#primary {color:white;background:#00796c;border-color:#00796c;font-weight:600;}
-QPushButton#primary:hover {background:#00685f;}
-QPushButton#nav {text-align:left;background:transparent;border:0;color:#d5e4ed;padding:12px 15px;}
-QPushButton#nav:hover {background:#21425a;}
-QPushButton#nav:checked {background:#0a746d;color:white;font-weight:600;}
-QPushButton:disabled {color:#8393a3;background:#edf2f6;}
-QTableView {border:1px solid #dbe5ee;border-radius:9px;background:white;alternate-background-color:#f7fafc;selection-background-color:#d1f3eb;selection-color:#004c49;}
-QHeaderView::section {background:#e8eff6;border:0;padding:9px;text-align:left;color:#435e75;font-weight:600;}
-QProgressBar {background:#dde9ef;border:0;border-radius:2px;}
-QProgressBar::chunk {background:#008877;border-radius:2px;}
-QMenu {background:white;padding:5px;}
-QMenu::item:selected {background:#d1f3eb;}
-"""
+QLabel#caption {color:$nav_text;font-size:13px;}
+QFrame#card {background:$card;border:1px solid $border;border-radius:12px;}
+QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:$input;color:$text;border:1px solid $input_border;border-radius:7px;padding:7px 11px;min-height:20px;}
+QPushButton:hover {background:$hover;}
+QPushButton#primary {color:white;background:$primary;border-color:$primary;font-weight:600;}
+QPushButton#primary:hover {background:$primary_hover;}
+QPushButton#nav {text-align:left;background:transparent;border:0;color:$nav_text;padding:12px 15px;}
+QPushButton#nav:hover {background:$nav_hover;}
+QPushButton#nav:checked {background:$nav_active;color:white;font-weight:600;}
+QPushButton:disabled {color:$disabled_text;background:$disabled_bg;}
+QTableView {border:1px solid $border;border-radius:9px;background:$table;alternate-background-color:$alt;selection-background-color:$sel_bg;selection-color:$sel_text;}
+QHeaderView::section {background:$header;border:0;padding:9px;text-align:left;color:$header_text;font-weight:600;}
+QProgressBar {background:$progress;border:0;border-radius:2px;}
+QProgressBar::chunk {background:$progress_chunk;border-radius:2px;}
+QMenu {background:$card;color:$text;padding:5px;}
+QMenu::item:selected {background:$sel_bg;color:$sel_text;}
+QComboBox QAbstractItemView {background:$table;color:$text;selection-background-color:$sel_bg;selection-color:$sel_text;}
+QToolTip {background:$card;color:$text;border:1px solid $border;}
+""")
+
+
+def style(dark=False):
+    return STYLE_TEMPLATE.substitute(PALETTES[bool(dark)])
 
 def label(s, name=''):
     w=QLabel(str(s))
@@ -166,8 +186,11 @@ class Window(QMainWindow):
         super().__init__()
         self.root,self.portable=wb.init_data()
         self.db=wb.Archive(self.root)
-        self.options=cfg.load(cfg.PREFS,cfg.DEFAULT)
-        self.sources=cfg.load_sources()
+        self.options,option_notes=cfg.load_safe(cfg.PREFS,cfg.DEFAULT)
+        self.sources,source_notes=cfg.load_sources_safe()
+        self.config_warnings=option_notes+source_notes
+        if self.db.recovered:
+            self.config_warnings.append(f'历史数据库损坏，已隔离并新建；原文件已保留为 {self.db.recovered}')
         self.batch=jobs.Batch()
         self.messages=queue.Queue()
         self.stop=threading.Event()
@@ -177,7 +200,7 @@ class Window(QMainWindow):
         self.setWindowTitle('CF Toolbox  ·  '+wb.VERSION)
         self.resize(1170,760)
         self.setMinimumSize(970,610)
-        self.setStyleSheet(STYLE)
+        self.apply_theme()
         widget=QWidget()
         widget.setObjectName('base')
         self.setCentralWidget(widget)
@@ -234,6 +257,11 @@ class Window(QMainWindow):
         self.active=''
         self.switch()
         self.goto(0)
+        if self.config_warnings:
+            self.say('配置异常已恢复：'+self.config_warnings[0])
+
+    def apply_theme(self):
+        self.setStyleSheet(style(bool(self.options.get('dark_mode'))))
 
     def goto(self,i):
         self.group.button(i).setChecked(True)
@@ -309,7 +337,13 @@ class Window(QMainWindow):
     def history(self,box):
         row(box,label('所有网络 · 按批次保存','section'),None,button('备份数据库',self.backup),
             button('导入 v1.0',self.migrate),button('打开选中批次',self.restore,'primary'))
-        self.timeline=Grid(['时间','网络档案','测试域名','操作','候选','可用'])
+        self.history_kind=combo(['全部记录','测速批次','节点检测'])
+        self.history_search=QLineEdit()
+        self.history_search.setPlaceholderText('搜索网络、域名、操作或检测状态')
+        self.history_kind.currentIndexChanged.connect(self.render_history)
+        self.history_search.textChanged.connect(self.render_history)
+        row(box,self.history_kind,self.history_search)
+        self.timeline=Grid(['时间','网络档案','对象','类型','总数','成功'])
         box.addWidget(self.timeline,1)
 
     def manage(self,box):
@@ -331,9 +365,20 @@ class Window(QMainWindow):
         self.proxy.setPlaceholderText('system / direct / http://127.0.0.1:端口 / socks5://127.0.0.1:端口')
         row(panel,label('下载代理'),self.proxy)
         row(panel,label('Xray 路径'),self.core,button('浏览',self.choose_core))
+        row(panel,label('内核由用户自行选择；下载会校验 GitHub 发行摘要','muted'),None,
+            button('下载 Xray',self.install_core),button('回滚内核',self.rollback_core))
         row(panel,label('测速始终本地直连，服务请求经被测节点发出。','muted'),None,button('保存设置',self.save,'primary'))
         panel=card(box)
         panel.addWidget(label('软件与数据','section'))
+        channel=self.options.get('update_channel','auto')
+        if channel not in ('stable','preview'):
+            channel='preview' if '-' in wb.VERSION else 'stable'
+        self.theme=combo(['浅色','深色'])
+        self.theme.setCurrentIndex(1 if self.options.get('dark_mode') else 0)
+        self.channel=combo(['稳定版','预览版'])
+        self.channel.setCurrentIndex(1 if channel=='preview' else 0)
+        row(panel,label('界面主题'),self.theme,label('更新通道','muted'),self.channel,None,
+            button('保存设置',self.save,'primary'))
         row(panel,label(f'当前版本  {wb.VERSION}  ·  '+('便携版' if self.portable else '用户目录模式')),None,
             button('发行页',lambda:QDesktopServices.openUrl(QUrl(wb.PROJECT+'/releases'))),button('检查更新',self.update_check))
         row(panel,label('历史记录和配置保存在独立目录','muted'),None,button('打开数据目录',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.root)))))
@@ -354,9 +399,13 @@ class Window(QMainWindow):
             if len(host)>253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part) for part in host.split('.')):
                 raise ValueError('请只输入域名，勿包含协议、路径或端口')
             proxy=downloads.validate(self.proxy.text().strip())
+            dark=self.theme.currentIndex()==1
+            channel='preview' if self.channel.currentIndex()==1 else 'stable'
             self.options.update(host=host,proxy=proxy,core=self.core.text().strip(),
-                network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()])
+                network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()],
+                dark_mode=dark,update_channel=channel)
             cfg.save(cfg.PREFS,self.options)
+            self.apply_theme()
             self.say('设置已保存')
             self.describe()
             return True
@@ -382,20 +431,40 @@ class Window(QMainWindow):
         self.render()
 
     def render(self):
-        history=self.db.history()
-        self.timeline.show_rows([(r[1][:19].replace('T',' '),*r[2:],r[0]) for r in history])
         self.search.clear()
         self.filter()
         self.top.show_rows(iprows(self.last.rows[:10]))
         for w,v in zip(self.metrics,(len(self.batch.tags),len(self.last.rows),
                 f'{min(r[2] for r in self.last.rows)} ms' if self.last.rows else '—',
-                sum(r[2]==self.active for r in history))):
+                len(self.db.history(self.active)))):
             w.setText(str(v))
         self.data_view()
         self.node_rows.clear()
         self.live.clear()
         self.refresh_nodes()
+        self.render_history()
         self.describe()
+
+    def render_history(self,*_):
+        if not hasattr(self,'timeline'):
+            return
+        rows=[]
+        for item in self.db.history():
+            rows.append((item[1][:19].replace('T',' '),item[2] or '默认网络',item[3] or '—',
+                         item[4],item[5],item[6],item[0],'speed',item[1]))
+        for item in self.db.node_history():
+            rows.append((item[1][:19].replace('T',' '),item[2] or '默认网络',item[3],item[4],
+                         item[5],item[6],item[0],'nodes',item[1]))
+        rows.sort(key=lambda item:(item[8],item[6]),reverse=True)
+        kind=self.history_kind.currentIndex()
+        if kind==1:
+            rows=[item for item in rows if item[7]=='speed']
+        elif kind==2:
+            rows=[item for item in rows if item[7]=='nodes']
+        query=self.history_search.text().strip().casefold()
+        if query:
+            rows=[item for item in rows if query in ' '.join(str(value) for value in item[:6]).casefold()]
+        self.timeline.show_rows(rows)
 
     def filter(self):
         text=self.search.text().strip().casefold()
@@ -427,16 +496,41 @@ class Window(QMainWindow):
         if self.worker:return
         if not self.timeline.chosen():return self.say('请先选择一条历史记录')
         item=self.timeline.chosen()[0]
+        if item[-2]=='nodes':
+            self.open_node_history(item)
+            return
+        key=item[-3]
+        self.request('打开历史',lambda:(item,self.db.load(key)))
+
+    def open_history(self,item,batch):
         self.active=item[1]
         self.network.setText(self.active)
         self.input.clear()
-        self.batch=self.last=self.db.load(item[-1])
-        if item[2]:self.host.setText(item[2])
+        self.batch=self.last=batch
+        if item[2] and item[2]!='—':self.host.setText(item[2])
         self.render()
         self.goto(1 if self.last.rows else 4)
         self.view.setCurrentIndex(0)
         self.lookup.clear()
         self.say('正在查看历史 · '+item[0])
+
+    def open_node_history(self,item):
+        data=self.db.load_nodes(item[-3])
+        self.active=item[1]
+        self.network.setText(self.active)
+        self.input.clear()
+        self.live.clear()
+        self.node_rows={}
+        for raw in data['rows']:
+            row=list(raw[:8])+['']*(8-len(raw))
+            if row[0]:
+                self.node_rows[row[0]]=row
+        self.exit_filter.clear()
+        self.refresh_nodes()
+        self.render_history()
+        self.goto(2)
+        self.detail.setText('正在查看节点检测历史：仅保存结果，不包含原始分享链接或凭据。')
+        self.say(f'正在查看节点检测历史 · {len(self.node_rows)} 条')
 
     def backup(self):
         path=QFileDialog.getSaveFileName(self,'备份测速历史','CF-history.sqlite3','SQLite (*.sqlite3)')[0]
@@ -497,7 +591,18 @@ class Window(QMainWindow):
         if self.worker:return self.say('当前任务进行中，请稍后检查更新')
         if self.save():
             proxy=self.options['proxy']
-            self.request('检查更新',lambda:wb.check_update(proxy,self.stop))
+            channel='preview' if self.channel.currentIndex()==1 else 'stable'
+            self.request('检查更新',lambda:wb.check_update(proxy,self.stop,channel))
+
+    def install_core(self):
+        if self.worker:return self.say('当前任务进行中，请稍后安装内核')
+        if self.save():
+            proxy=self.options['proxy']
+            self.request('安装内核',lambda:core_setup.install(proxy,self.stop))
+
+    def rollback_core(self):
+        if self.worker:return self.say('当前任务进行中，请稍后回滚内核')
+        self.request('回滚内核',core_setup.rollback)
 
     def update_ready(self,result):
         tag,newer,body=result
@@ -592,6 +697,8 @@ class Window(QMainWindow):
         self.refresh_nodes()
         names=list(node_engine.SERVICES)
         services=set([[],names[1:6],names[6:],names][self.service.currentIndex()])
+        self.node_services=[name for name in names if name in services]
+        self.node_run_id=uuid.uuid4().hex
         class Events:
             def put(_,event):
                 if event[0]!='done':self.messages.put(('node',event))
@@ -660,12 +767,28 @@ class Window(QMainWindow):
                     for r in self.node_rows.values():
                         if r[6] in ('检测中','排队中'):r[6]='已停止' if self.stop.is_set() else '未完成'
                     dirty=True
-                    self.say('已停止' if self.stop.is_set() else '节点检测结束')
-                if error:self.say(error)
+                    save_error=''
+                    if self.node_rows:
+                        try:
+                            self.db.save_nodes(self.node_run_id,self.active,list(self.node_rows.values()),
+                                              getattr(self,'node_services',[]))
+                        except (OSError,ValueError,TypeError) as exc:
+                            save_error=str(exc)
+                    self.render_history()
+                    if error:self.say(error)
+                    elif save_error:self.say('节点检测结束，但历史保存失败：'+save_error)
+                    elif self.stop.is_set():self.say('已停止')
+                    else:self.say('节点检测结束')
+                elif error:self.say(error)
                 elif kind=='检查更新':self.update_ready(result)
                 elif kind=='下载更新':
                     self.say('校验通过，请手动运行安装程序或解压至新目录')
                     QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
+                elif kind=='打开历史':
+                    self.open_history(*result)
+                elif kind in ('安装内核','回滚内核'):
+                    self.core.setText(str(result))
+                    if self.save():self.say('Xray 内核已就绪')
                 elif kind in ('迁移','备份'):
                     self.reload()
                     self.say(result)

@@ -2,7 +2,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("1.1.0.2")]
+[assembly:System.Reflection.AssemblyVersion("1.1.0.3")]
 [assembly:System.Reflection.AssemblyProduct("CF Toolbox")]
 [assembly:System.Reflection.AssemblyTitle("CF Toolbox 1.1 Preview")]
 class Launcher {

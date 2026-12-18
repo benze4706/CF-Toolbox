@@ -10,7 +10,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parent
 DEST=ROOT/'dist'
 APP=DEST/'staging'
-NAME='CF-Toolbox-v1.1.0-alpha.2'
+NAME='CF-Toolbox-v1.1.0-alpha.3'
 WHEELS={
 'PySide6_Essentials-6.8.3-cp39-abi3-win_amd64.whl':'3c0fae5550aff69f2166f46476c36e0ef56ce73d84829eac4559770b0c034b07',
 'shiboken6-6.8.3-cp39-abi3-win_amd64.whl':'bca3a94513ce9242f7d4bbdca902072a1631888e0aa3a8711a52cc5dbe93588f'}
@@ -43,7 +43,8 @@ def stage(runtime,wheels):
                     (f.parent.as_posix()=='PySide6' and
                      (f.suffix=='.py' or f.stem in {'QtCore','QtGui','QtWidgets','Qt6Core','Qt6Gui','Qt6Widgets'} or
                       (f.suffix=='.dll' and not f.name.startswith(('Qt','opengl','pyside6qml'))))) or
-                    member=='PySide6/plugins/platforms/qwindows.dll'):
+                    member in {'PySide6/plugins/platforms/qwindows.dll',
+                               'PySide6/plugins/platforms/qoffscreen.dll'}):
                     archive.extract(member,APP)
     if sys.platform=='win32':
         import os

@@ -1,4 +1,5 @@
 import os, json, tempfile
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parent
@@ -19,7 +20,8 @@ REG={'hk':{'HKG'},'jp':{'NRT','HND','KIX','FUK','NGO','OKA','CTS'},'sg':{'SIN'},
 CITIES.update(FUK='福冈',NGO='名古屋',OKA='冲绳',CTS='札幌',PUS='釜山')
 ASIA.update(*(REG[k] for k in ('hk','jp','sg','kr','tw')))
 PREFS = ROOT/'settings.json'
-DEFAULT = dict(host='www.cloudflare.com', workers=50, region='亚洲', proxy='system', core='')
+DEFAULT = dict(host='www.cloudflare.com', workers=50, region='亚洲', proxy='system', core='',
+               dark_mode=False, update_channel='auto', network='默认网络')
 
 
 def atomic(path, text):
@@ -42,6 +44,59 @@ def load(path, defaults):
     return obj
 
 
+def quarantine(path):
+    """Keep an unreadable user file for recovery instead of overwriting it."""
+    if not path.exists():
+        return ''
+    stamp=datetime.now().strftime('%Y%m%d_%H%M%S_%f')
+    for index in range(100):
+        suffix='' if index==0 else f'-{index}'
+        target=path.with_name(f'{path.name}.corrupt-{stamp}{suffix}')
+        if not target.exists():
+            try:
+                os.replace(path,target)
+                return str(target)
+            except OSError:
+                return ''
+    return ''
+
+
+def load_safe(path, defaults):
+    """Load preferences with type checks; quarantine malformed JSON instead of crashing."""
+    notes=[]
+    obj=defaults.copy()
+    if not path.exists():
+        return obj,notes
+    try:
+        data=json.loads(path.read_text(encoding='utf-8-sig'))
+        if not isinstance(data,dict):
+            raise ValueError('需要 JSON 对象')
+    except (OSError,ValueError):
+        saved=quarantine(path)
+        try:save(path,obj)
+        except OSError:pass
+        return obj,[f'设置文件异常，已恢复默认；原文件已保留为 {saved or path.name}']
+    validators={
+        'host':lambda v:isinstance(v,str) and 0<len(v)<=253,
+        'workers':lambda v:type(v) is int and 1<=v<=100,
+        'region':lambda v:isinstance(v,str) and v in SOURCES,
+        'proxy':lambda v:isinstance(v,str) and len(v)<=512,
+        'core':lambda v:isinstance(v,str) and len(v)<=4096,
+        'dark_mode':lambda v:type(v) is bool,
+        'update_channel':lambda v:isinstance(v,str) and v in ('auto','stable','preview'),
+        'network':lambda v:isinstance(v,str) and len(v)<=60,
+    }
+    for key,value in data.items():
+        if key not in obj:
+            continue
+        check=validators.get(key)
+        if check and not check(value):
+            notes.append(f'设置项 {key} 无效，已使用默认值')
+            continue
+        obj[key]=value
+    return obj,notes
+
+
 def load_sources():
     data=load(CONFIG,{u:dict(group=k, enabled=True) for u,k in DEFAULTS.items()})
     for url, item in data.items():
@@ -50,6 +105,40 @@ def load_sources():
             or item.get('group') not in SOURCES or type(item.get('enabled')) is not bool):
             raise ValueError('数据源配置格式错误')
     return data
+
+
+def load_sources_safe():
+    """Load source switches, preserving valid rows and isolating bad configuration."""
+    defaults={u:dict(group=k,enabled=True) for u,k in DEFAULTS.items()}
+    notes=[]
+    if not CONFIG.exists():
+        return defaults,notes
+    try:
+        data=json.loads(CONFIG.read_text(encoding='utf-8-sig'))
+        if not isinstance(data,dict):
+            raise ValueError('需要 JSON 对象')
+    except (OSError,ValueError):
+        saved=quarantine(CONFIG)
+        try:save(CONFIG,defaults)
+        except OSError:pass
+        return defaults,[f'数据源配置异常，已恢复默认；原文件已保留为 {saved or CONFIG.name}']
+    valid={}
+    invalid=0
+    for url,item in data.items():
+        u=urlsplit(url)
+        if (u.scheme in ('http','https') and u.hostname and isinstance(item,dict)
+                and item.get('group') in SOURCES and type(item.get('enabled')) is bool):
+            valid[url]=dict(group=item['group'],enabled=item['enabled'])
+        else:
+            invalid+=1
+    if not valid:
+        saved=quarantine(CONFIG)
+        try:save(CONFIG,defaults)
+        except OSError:pass
+        return defaults,[f'数据源配置没有有效条目，已恢复默认；原文件已保留为 {saved or CONFIG.name}']
+    if invalid:
+        notes.append(f'已忽略 {invalid} 条无效数据源配置，可在数据中心重新检查')
+    return valid,notes
 
 
 def save(path, obj):

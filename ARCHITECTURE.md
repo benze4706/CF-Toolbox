@@ -1,3 +1,9 @@
+# v1.1.0-alpha.3
+
+desktop.py 负责 Qt 界面、后台线程消息及表格模型。workbench.py 的 SQLite 数据库版本为 2：`batches` 保存测速快照，`node_runs` 保存脱敏节点检测结果，均不写入原始分享链接或模板。配置加载先校验类型并隔离损坏文件，主题、网络档案和稳定/预览更新通道保存在本机设置中。
+
+历史页统一列出测速批次与节点检测，测速批次读取移到后台线程，节点历史只恢复显示结果。设置页可通过 GitHub 发行摘要校验下载 Xray，并回滚到已验证的 `xray.previous.exe`。Windows 安装器在复制前验证清单路径、摘要与可用空间，失败时恢复被覆盖文件。
+
 # v1.1.0-alpha.1
 
 desktop.py 负责 Qt 界面、后台线程消息及表格模型。workbench.py 按运行模式选择存储位置，以 SQLite 批次为索引并保留原始快照。复用 jobs、probe、downloads、node_engine。升级只信任目标仓库最新稳定版匹配名称的 HTTPS 资源，完整性校验不能替代代码签名。

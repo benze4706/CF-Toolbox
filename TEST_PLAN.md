@@ -1,3 +1,11 @@
+# v1.1.0-alpha.3
+
+Windows x64 源码与打包环境使用 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，17 项全部通过。覆盖：测速复用与重启、异步历史恢复、节点检测脱敏历史及筛选、主题与更新通道持久化、损坏配置与历史数据库隔离、稳定/预览更新及 SHA-256、Xray 下载入口与回滚、Windows 安装清单路径与摘要校验、清理预览更新文件、六页渲染和任务取消。
+
+用固定 runtime 与校验过的 PySide6/shiboken6 轮子执行 `build_preview.py` 成功生成 `CF-Toolbox-v1.1.0-alpha.3-Windows-x64.zip`；打包后的 Python 3.12 运行库执行 `desktop.py --self-test` 退出码 0。旧版离线测试同步通过：`test_formats.py` 格式转换与异常隔离、`test_history.py` 13 项、`test_resume.py` 19 项、`test_center.py` 32 项、`regression.py` 52 项。以上均为静查、模拟、本地回环或离屏界面验证，不代表真实代理线路或 Windows 普通账户实机验收。
+
+当前开发机未安装 Inno Setup 6，安装器由 `.github/workflows/preview.yml` 在 Windows runner 上编译并执行静默安装、注册表版本检查、启动器 `--self-test` 和卸载验证；发布前仍需确认真实 GitHub Actions 结果及签名、清理选择和高 DPI 行为。
+
 # v1.1.0-alpha.2
 
 Windows x64 下 test_desktop 11 项通过，regression、test_history、test_resume、test_center、test_formats 均通过。Inno Setup 6.7.4 测试构建在当前环境写 HKCU 时返回错误 5，未验收系统卸载列表。使用 /DTestBuild /DNoRegistryTest 在中文含空格目录静默安装，运行启动器 --self-test。升级末段通过 /INJECT=1 注入缺失文件，核对原 desktop.py 字节。再覆盖升级并静默卸载，检查历史库与无关文件保留。发布构建启用注册表且不含故障注入。

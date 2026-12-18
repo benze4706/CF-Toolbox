@@ -17,7 +17,8 @@ def clean(root):
                  'official-v4.txt','official-v6.txt','session.json','node-last.json'):
         (root/name).unlink(missing_ok=True)
     for folder, pattern in [('source-cache',r'[0-9a-f]{16}\.(txt|json)'),
-                             ('Updates',r'CF-Toolbox-v[\d.]+-(Setup-x64\.exe|Windows-x64\.zip)')]:
+                             ('Updates',r'CF-Toolbox-v\d+\.\d+(?:\.\d+)?(?:-(?:alpha|beta|rc)\.\d+)?-'
+                                        r'(?:(?:Setup-x64\.exe|Windows-x64\.zip)|(?:Setup-x64|Windows-x64)\.part)')]:
         parent=root/folder
         if parent.is_dir() and not linked(parent):
             for item in parent.iterdir():
