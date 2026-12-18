@@ -40,16 +40,19 @@ jobs:
           PYTHONPATH: ${{ github.workspace }}\dist\staging
           QT_QPA_PLATFORM_PLUGIN_PATH: ${{ github.workspace }}\dist\staging\PySide6\plugins\platforms
         run: python -m unittest -v test_desktop
-      - name: Build and verify installer
+      - name: Compile installer
+        run: |
+          & "$($env:ProgramFiles(x86))\Inno Setup 6\ISCC.exe" /Q preview.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Verify installer and shortcuts
         run: |
           $ErrorActionPreference = 'Stop'
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
-          if ($LASTEXITCODE) { exit 1 }
+          trap { Write-Host "::error title=Installer verification::$($_.Exception.Message)"; exit 1 }
           $target = Join-Path $env:RUNNER_TEMP '试装 正式版'
           $setup = (Resolve-Path dist/*-Setup-x64.exe).Path
           function RunChecked($file,$options) {
             $proc = Start-Process -FilePath $file -ArgumentList $options -PassThru -Wait
-            if ($proc.ExitCode -ne 0) { throw "Failed $file" }
+            if ($proc.ExitCode -ne 0) { throw "Failed $file with exit code $($proc.ExitCode)" }
           }
           $shell = New-Object -ComObject WScript.Shell
           $desktop = $shell.SpecialFolders.Item('Desktop')
@@ -61,7 +64,8 @@ jobs:
           New-Item -ItemType Directory -Path $oldGroup -Force | Out-Null
           $oldGroupLink = Join-Path $oldGroup 'old.lnk'
           New-Item -ItemType File -Path $oldGroupLink -Force | Out-Null
-          RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
+          $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
+          RunChecked $setup $installArgs
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
           if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
@@ -78,6 +82,8 @@ jobs:
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
+      - name: Package source and checksums
+        run: |
           git archive --format=zip --prefix=CF-Toolbox-v1.1.0/ -o dist/CF-Toolbox-v1.1.0-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
           Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-SHA256.txt -Encoding ascii
