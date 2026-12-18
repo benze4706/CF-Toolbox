@@ -2,13 +2,15 @@
 import csv
 import json
 import queue
+import sqlite3
 import re
 import sys
 import threading
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from string import Template
-from PySide6.QtCore import Qt, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QPainter, QColor, QPen, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
@@ -183,7 +185,15 @@ class Data(QAbstractTableModel):
             def key(r):
                 v=r[i]
                 return (0,v) if isinstance(v,(float,int)) else (1,str(v))
-            self.rows.sort(key=key,reverse=descending)
+            title=self.headers[i]
+            if title=='评分' or title.endswith(' ms'):
+                def numeric(r):
+                    match=re.fullmatch(r'(\d+(?:\.\d+)?)(?: 分 · .+)?',str(r[i]))
+                    if match:return float(match[1])
+                    return float('-inf' if descending else 'inf')
+                self.rows.sort(key=numeric,reverse=descending)
+            else:
+                self.rows.sort(key=key,reverse=descending)
         self.endResetModel()
 
     def sort(self,i,order):
@@ -436,6 +446,31 @@ class NodeNamingDialog(QDialog):
         return self.template.text().strip()
 
 
+def node_statuses(raw):
+    try:
+        parsed=json.loads(raw) if isinstance(raw,str) else raw
+    except ValueError:
+        return None
+    if (isinstance(parsed,list) and len(parsed)==len(unlock_checks.SERVICE_ORDER)
+            and all(isinstance(value,str) and value.strip() for value in parsed)):
+        return parsed
+    return None
+
+
+@lru_cache(maxsize=4096)
+def node_scores(statuses):
+    result=unlock_checks.score_breakdown(statuses,unlock_checks.SERVICE_ORDER)
+    return result['score'],result['ai'],result['video']
+
+
+def meets_minimums(record,limits):
+    if record[6]!='成功' or len(record)<10:return False
+    statuses=node_statuses(record[9])
+    if statuses is None:return False
+    scores=node_scores(tuple(statuses))
+    return all(low<0 or value is not None and value>=low for value,low in zip(scores,limits))
+
+
 class NodeDetailDialog(QDialog):
     def __init__(self,parent,record,selected=None):
         super().__init__(parent)
@@ -452,14 +487,7 @@ class NodeDetailDialog(QDialog):
         info=label(f'{record[0]}  ·  入口 COLO {record[1]}  ·  入口 HTTPS {record[2]} ms  ·  出口 {record[3]} ({record[4]})  ·  查询 {record[5]} ms','muted')
         info.setWordWrap(True)
         layout.addWidget(info)
-        statuses=None
-        if len(record)>9 and record[9]:
-            try:
-                parsed=json.loads(record[9]) if isinstance(record[9],str) else record[9]
-                if isinstance(parsed,list) and len(parsed)==len(unlock_checks.SERVICE_ORDER):
-                    statuses=[str(value) for value in parsed]
-            except (TypeError,ValueError):
-                statuses=None
+        statuses=node_statuses(record[9]) if len(record)>9 else None
         self.statuses=statuses
         self.breakdown=None
         self.table=None
@@ -684,6 +712,19 @@ class Window(QMainWindow):
         row(box,self.exit_filter,None,self.node_detail_button,button('命名规则…',self.node_naming),
             button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
         self.status_filter='全部'
+        self.score_limits=[]
+        controls=[label('最低分')]
+        for title in ('综合','AI','影音'):
+            field=spin(-1,100,-1,104)
+            field.setStyleSheet('QSpinBox {padding: 7px 4px;}')
+            field.setSpecialValueText('不限')
+            field.setAccessibleName(title+'最低分')
+            field.setToolTip('含所填分数。未评分的节点不参与该项筛选，多项条件需同时满足。')
+            field.valueChanged.connect(self.refresh_nodes)
+            self.score_limits.append(field)
+            controls.extend([label(title),field])
+        self.node_count=label('','muted')
+        row(box,*controls,None,self.node_count,button('重置筛选',self.clear_node_filters))
         self.nodes_table=Grid(['节点 / 入口','入口 COLO','入口 ms','出口 IP','出口地区','查询 ms','状态 ▾','评分'],
                               filter_column=6,on_filter=self.node_status_menu)
         header=self.nodes_table.horizontalHeader()
@@ -963,7 +1004,12 @@ class Window(QMainWindow):
         self.say('正在查看历史 · '+item[0])
 
     def open_node_history(self,item):
-        data=self.db.load_nodes(item[-3])
+        try:
+            data=self.db.load_nodes(item[-3])
+        except ValueError as exc:
+            return self.say(str(exc))
+        except sqlite3.Error:
+            return self.say('无法读取节点历史，请检查数据库后重试')
         self.active=item[1]
         self.network.setText(self.active)
         self.input.clear()
@@ -978,8 +1024,7 @@ class Window(QMainWindow):
                 row[7]='—'
             if row[0]:
                 self.node_rows[row[0]]=row
-        self.status_filter='全部'
-        self.exit_filter.clear()
+        self.reset_node_filters()
         self.refresh_nodes()
         self.render_history()
         self.goto(2)
@@ -1115,8 +1160,7 @@ class Window(QMainWindow):
         self.live.clear()
         self.live_names.clear()
         self.node_rows.clear()
-        self.status_filter='全部'
-        self.exit_filter.clear()
+        self.reset_node_filters()
         if not self.node_mode.currentIndex():self.preview()
         else:self.refresh_nodes()
 
@@ -1129,21 +1173,36 @@ class Window(QMainWindow):
         self.live_names.clear()
         self.node_rows={a:[a,c,ms,'—','—','—','待检测','—','',''] for a,c,_,ms in
                        (self.results.chosen() or self.results.items.rows)}
-        self.status_filter='全部'
-        self.exit_filter.clear()
+        self.reset_node_filters()
         self.refresh_nodes()
         if self.stack.currentIndex()!=2:self.goto(2)
         self.say(f'带入 {len(self.node_rows)} 个入口 · 请粘贴一条模板')
 
+    def reset_node_filters(self):
+        self.status_filter='全部'
+        with QSignalBlocker(self.exit_filter):
+            self.exit_filter.clear()
+        for field in self.score_limits:
+            with QSignalBlocker(field):
+                field.setValue(-1)
+
+    def clear_node_filters(self):
+        self.reset_node_filters()
+        self.refresh_nodes()
+
     def refresh_nodes(self):
         query=self.exit_filter.text().strip().lower()
         status=getattr(self,'status_filter','全部')
-        rows=[r for r in self.node_rows.values() if query in str(r[:8]).lower()
+        limits=[field.value() for field in self.score_limits]
+        filtering=any(low>=0 for low in limits)
+        rows=[r for r in self.node_rows.values() if (not query or query in str(r[:8]).lower())
+              and (not filtering or meets_minimums(r,limits))
               and (status=='全部' or len(r)>6 and r[6]==status)]
+        self.node_count.setText(f'{len(rows)} / {len(self.node_rows)}')
         self.nodes_table.items.headers[6]='状态 ▾' if status=='全部' else f'状态（{status}）'
         self.nodes_table.items.headerDataChanged.emit(Qt.Horizontal,6,6)
         if self.node_rows and not rows:
-            self.nodes_table.set_empty('没有匹配的节点',f'当前状态筛选：{status}；调整表头筛选或搜索关键词后重试。')
+            self.nodes_table.set_empty('没有匹配的节点','请调整最低分、状态或关键词，或点击「重置筛选」。')
         elif not self.node_rows:
             self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         self.nodes_table.show_rows(rows)
@@ -1179,7 +1238,7 @@ class Window(QMainWindow):
         selected=self.nodes_table.chosen()
         if not selected:
             return self.say('请先选择一条节点记录')
-        dialog=NodeDetailDialog(self,selected[0],getattr(self,'node_services',None))
+        dialog=NodeDetailDialog(self,selected[0])
         dialog.exec()
 
     def node_file(self):
@@ -1235,8 +1294,7 @@ class Window(QMainWindow):
             self.node_rows[key]=r[:3]+['—','—','—','排队中','—','','']
         self.live.update(originals)
         self.live_names.update(base_names)
-        self.status_filter='全部'
-        self.exit_filter.clear()
+        self.reset_node_filters()
         self.refresh_nodes()
         self.node_services=list(SERVICE_MODES[self.service.currentText()])
         services=set(self.node_services)

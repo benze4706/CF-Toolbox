@@ -67,7 +67,7 @@ jobs:
           $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
           RunChecked $setup $installArgs
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.1') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
           $startLink = Join-Path $programs 'CF Toolbox\CF Toolbox.lnk'
@@ -84,13 +84,13 @@ jobs:
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
       - name: Package source and checksums
         run: |
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.0/ -o dist/CF-Toolbox-v1.1.0-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.1/ -o dist/CF-Toolbox-v1.1.1-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.1-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: dist/CF-Toolbox-v1.1.0-*
+          path: dist/CF-Toolbox-v1.1.1-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -105,12 +105,34 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.0"
-          title="CF Toolbox v1.1.0 · Windows 正式版"
-          notes="CF Toolbox v1.1.0 正式版：节点检测新增 0-100 可用性评分，状态列支持表头筛选，双击或点击查看详情可查看各 AI/影音平台分值与判定依据。统一桌面、开始菜单和任务栏图标与名称，安装时清理旧预览版与 v1.0 快捷方式。内置 Xray-core v26.11.9，支持在线检查更新、SHA-256 校验和回滚；下载代理支持两跳代理链。推荐下载 Setup-x64.exe；便携版可选 Windows-x64.zip。安装包未签名。"
+          tag="v1.1.1"
+          title="CF Toolbox v1.1.1 · Windows 正式版"
+          cat > notes.md <<EOF
+          **Windows x64** · 推荐下载 **Setup-x64.exe**，免安装请选择 **Windows-x64.zip**。内置 Xray-core v26.11.9，安装包未签名。升级前请退出程序并备份数据。
+
+          ### 本次更新
+          - 节点检测新增综合、AI、影音最低分，可与状态和关键词一起筛选。点「重置筛选」恢复全部结果。
+          - 评分、入口耗时和查询耗时按数值排序，缺失值排在末尾。
+          - 修复历史详情沿用其他批次检测范围的问题。遇到损坏的历史记录会提示错误，并保留当前输入。
+
+          ### 界面预览
+          以下截图使用模拟数据。评分仅供比较，无法保证账号登录或实际播放。
+
+          **节点筛选** · 综合至少 80 分、AI 至少 75 分、影音至少 80 分，8 条中有 5 条同时达标。
+
+          ![节点最低分组合筛选](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/nodes.png)
+
+          **评分详情** · 双击节点查看各平台的分值和判断依据。
+
+          ![逐平台评分详情](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/scores.png)
+
+          **优选测速** · 查看入口城市和 HTTPS 耗时，再将选中结果带入节点检测。
+
+          ![优选测速](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/speed.png)
+          EOF
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"
-            gh release edit "$tag" --title "$title" --notes "$notes" --latest --repo "$GH_REPO"
+            gh release edit "$tag" --title "$title" --notes-file notes.md --latest --repo "$GH_REPO"
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$title" --notes "$notes" CF-Toolbox-* --repo "$GH_REPO"
+            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$title" --notes-file notes.md CF-Toolbox-* --repo "$GH_REPO"
           fi

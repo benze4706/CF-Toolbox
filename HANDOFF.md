@@ -4,7 +4,11 @@
 
 最后更新：2026-12-18
 
-## 当前基线
+## v1.1.1 迭代（CF-TOOLBOX-HANDOFF-v1.1.1）
+
+已确认范围为综合、AI、影音最低分组合筛选、项目检查修复及正式发布页配图。筛选条件仅在当前视图生效，不写入数据库。数值排序、历史详情和异常处理已修复。桌面测试增至 35 项，旧版回归 146 项。截图位于 docs/v1.1.1，使用模拟数据。发布状态请检查 GitHub 最新 release 和工作流。
+
+## v1.1.0 历史基线
 
 - 正式版：`v1.1.0`，GitHub 最新稳定发行版：https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0
 - 仓库：https://github.com/benze4706/CF-Toolbox
@@ -82,5 +86,5 @@ python build_preview.py $runtime "$work\wheels" "$work\Xray-windows-64-v26.11.9.
 ## 新会话提示词
 
 ```text
-先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.0），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
+先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.1），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
 ```

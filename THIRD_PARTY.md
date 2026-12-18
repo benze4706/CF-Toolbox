@@ -11,3 +11,5 @@ The Windows preview bundles the unmodified Xray-core v26.11.9 `xray.exe` from ht
 unlock_checks.py adapts provider endpoint choices, probe interpretation and service-published country lists from yt1988/unlock-check at commit 4a68ad18966e17261a8b3c6de088880576f5155c (MIT). The MIT notice is in licenses/MIT-unlock-check; upstream: https://github.com/yt1988/unlock-check. The implementation is Python code integrated into CF Toolbox rather than a browser bundle or subprocess.
 
 The broader unlock-status taxonomy was informed by oneclickvirt/UnlockTests at commit 34130f71192f8afe549ee1e1a9d07d29540c7fbb (Apache License 2.0), https://github.com/oneclickvirt/UnlockTests. No Go source or binary from that project is redistributed.
+
+Version 1.1.1 adds no third-party dependencies. Release screenshots show CF Toolbox with simulated results.

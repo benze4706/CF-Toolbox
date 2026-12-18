@@ -252,6 +252,82 @@ class Preview(unittest.TestCase):
         self.assertEqual(restored[7],'60 分 · 一般')
         self.assertIn('不包含原始分享链接',w.detail.text())
 
+    def test_numeric_result_sort(self):
+        model=d.Data(['评分','查询 ms'])
+        model.replace([['100 分 · 优秀','1000'],['90 分 · 优秀','98'],['—','—'],['0 分 · 不可用',200]])
+        model.sort(0,d.Qt.DescendingOrder)
+        self.assertEqual([r[0] for r in model.rows],['100 分 · 优秀','90 分 · 优秀','0 分 · 不可用','—'])
+        model.sort(1,d.Qt.AscendingOrder)
+        self.assertEqual([r[1] for r in model.rows],['98',200,'1000','—'])
+
+    def test_node_history_error_preserves_current_input(self):
+        w=self.w
+        w.input.setPlainText('keep')
+        with patch.object(w.db,'load_nodes',side_effect=ValueError('节点历史已损坏，无法打开')),patch.object(w,'say') as say:
+            w.open_node_history([1,'network','nodes'])
+            say.assert_called_once_with('节点历史已损坏，无法打开')
+        self.assertEqual(w.input.toPlainText(),'keep')
+
+    def test_minimum_scores_and_reset(self):
+        w=self.w
+        def record(key,ai,video):
+            values={'ChatGPT':ai,'Netflix':video}
+            statuses=[values.get(name,'未测') for name in d.unlock_checks.SERVICE_ORDER]
+            score=d.unlock_checks.score_label(statuses,values)
+            return [key,'—','—','—','—','—','成功',score,'',json.dumps(statuses)]
+        w.node_rows={
+            'A':record('A','可用','仅原创'),
+            'B':record('B','可用（推断）','可用'),
+            'C':record('C','受限','未测'),
+            'D':['D','—','—','—','—','—','失败','未检测','',''],
+        }
+        w.refresh_nodes()
+        total,ai,video=w.score_limits
+        def visible():return [r[0] for r in w.nodes_table.items.rows]
+        total.setValue(80)
+        self.assertEqual(visible(),['A','B'])
+        ai.setValue(100)
+        self.assertEqual(visible(),['A'])
+        video.setValue(61)
+        self.assertEqual(visible(),[])
+        video.setValue(60)
+        self.assertEqual(visible(),['A'])
+        ai.setValue(80)
+        w.exit_filter.setText('B')
+        self.assertEqual(visible(),['B'])
+        self.assertEqual(w.node_count.text(),'1 / 4')
+        w.set_status_filter('失败')
+        self.assertEqual(visible(),[])
+        w.clear_node_filters()
+        self.assertEqual(len(visible()),4)
+        ai.setValue(0)
+        self.assertEqual(visible(),['A','B','C'])
+        video.setValue(0)
+        self.assertEqual(visible(),['A','B'])
+        w.node_mode.setCurrentIndex(1)
+        self.assertEqual([field.value() for field in w.score_limits],[-1]*3)
+
+    def test_minimum_scores_history_and_unrated(self):
+        w=self.w
+        w.node_services=['Netflix']
+        statuses=['可用' if name=='ChatGPT' else '未测' for name in d.unlock_checks.SERVICE_ORDER]
+        row=['A','—','—','—','—','—','成功','100 分 · 优秀','',json.dumps(statuses)]
+        w.node_rows={'A':row,'B':['B']+row[1:9]+['{'],'C':['C']+row[1:8],
+                     'D':['D']+row[1:9]+[json.dumps(['未测']*len(statuses))]}
+        w.refresh_nodes()
+        self.assertEqual(len(w.nodes_table.items.rows),4)
+        w.score_limits[1].setValue(100)
+        self.assertEqual(w.nodes_table.items.rows,[row])
+        w.nodes_table.selectRow(0)
+        dialogs=[]
+        with patch.object(d.NodeDetailDialog,'exec',lambda dialog:dialogs.append(dialog)):
+            w.node_details()
+            breakdown=dialogs[0].breakdown
+            self.assertEqual((breakdown['ai'],breakdown['video']),(100,None))
+        w.score_limits[2].setValue(0)
+        self.assertFalse(w.nodes_table.items.rows)
+        self.assertFalse(w.node_detail_button.isEnabled())
+
     def test_node_score_details_and_status_filter(self):
         w=self.w
         statuses=dict.fromkeys(d.unlock_checks.SERVICE_ORDER,'未测')
