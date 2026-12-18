@@ -42,6 +42,7 @@ jobs:
         run: python -m unittest -v test_desktop
       - name: Build and verify installer
         run: |
+          $ErrorActionPreference = 'Stop'
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
           if ($LASTEXITCODE) { exit 1 }
           $target = Join-Path $env:RUNNER_TEMP '试装 正式版'
@@ -50,27 +51,30 @@ jobs:
             $proc = Start-Process -FilePath $file -ArgumentList $options -PassThru -Wait
             if ($proc.ExitCode -ne 0) { throw "Failed $file" }
           }
-          $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+          $shell = New-Object -ComObject WScript.Shell
+          $desktop = $shell.SpecialFolders.Item('Desktop')
+          $programs = $shell.SpecialFolders.Item('Programs')
+          if ([string]::IsNullOrWhiteSpace($desktop) -or [string]::IsNullOrWhiteSpace($programs)) { throw 'Shell shortcut folders unavailable' }
           $oldDesktop = @('CF Toolbox 预览版.lnk','CF Toolbox v1.0.lnk')
           foreach ($name in $oldDesktop) { New-Item -ItemType File -Path (Join-Path $desktop $name) -Force | Out-Null }
-          $oldGroup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CF Toolbox Preview'
+          $oldGroup = Join-Path $programs 'CF Toolbox Preview'
           New-Item -ItemType Directory -Path $oldGroup -Force | Out-Null
-          New-Item -ItemType File -Path (Join-Path $oldGroup 'old.lnk') -Force | Out-Null
+          $oldGroupLink = Join-Path $oldGroup 'old.lnk'
+          New-Item -ItemType File -Path $oldGroupLink -Force | Out-Null
           RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
           if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
-          $startLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CF Toolbox\CF Toolbox.lnk'
+          $startLink = Join-Path $programs 'CF Toolbox\CF Toolbox.lnk'
           if (-not (Test-Path $desktopLink) -or -not (Test-Path $startLink)) { throw 'Shortcut missing' }
-          $shell = New-Object -ComObject WScript.Shell
-          $expectedTarget = (Resolve-Path "$target\CF-Toolbox.exe").Path
+          $expectedTarget = [IO.Path]::GetFullPath((Resolve-Path "$target\CF-Toolbox.exe").Path).TrimEnd('\')
           foreach ($linkPath in @($desktopLink,$startLink)) {
-            $actualTarget = [IO.Path]::GetFullPath($shell.CreateShortcut($linkPath).TargetPath)
-            if ($actualTarget -ne $expectedTarget) { throw 'Shortcut target mismatch' }
+            $actualTarget = [IO.Path]::GetFullPath($shell.CreateShortcut($linkPath).TargetPath).TrimEnd('\')
+            if ($actualTarget -ine $expectedTarget) { throw "Shortcut target mismatch: $actualTarget != $expectedTarget" }
           }
           foreach ($name in $oldDesktop) { if (Test-Path (Join-Path $desktop $name)) { throw 'Old desktop shortcut was not removed' } }
-          if (Test-Path $oldGroup) { throw 'Old start menu group was not removed' }
+          if (Test-Path $oldGroupLink) { throw 'Old start menu shortcut was not removed' }
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
