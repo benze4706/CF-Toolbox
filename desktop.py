@@ -6,6 +6,7 @@ import sqlite3
 import re
 import sys
 import threading
+import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -307,6 +308,58 @@ class Grid(QTableView):
         self.viewport().update()
 
 
+class SourceDialog(QDialog):
+    def __init__(self,parent):
+        super().__init__(parent)
+        self.setObjectName('base')
+        self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle('导入 URL 源')
+        self.resize(650,430)
+        box=QVBoxLayout(self)
+        box.setContentsMargins(22,20,22,20)
+        box.setSpacing(12)
+        self.groups={**AREAS,'移动':'移动'}
+        self.group=combo(self.groups)
+        self.group.setCurrentText(parent.area.currentText())
+        row(box,label('来源分组'),self.group,None,button('从 TXT 读取…',self.read_file))
+        note=label('每行一个公开的 HTTP(S) 地址，内容应为 IP 列表。请勿输入私密订阅、凭据或查询参数。','muted')
+        note.setWordWrap(True)
+        box.addWidget(note)
+        self.urls=QPlainTextEdit()
+        self.urls.setPlaceholderText('https://example.org/ips.txt')
+        box.addWidget(self.urls,1)
+        box.addWidget(label('新增来源默认启用，重复地址保留原设置。保存后到「优选测速」点「仅拉取」。','muted'))
+        self.feedback=label('','muted')
+        self.feedback.setWordWrap(True)
+        box.addWidget(self.feedback)
+        row(box,None,button('取消',self.reject),button('保存来源',self.submit,'primary'))
+
+    def read_file(self):
+        path=QFileDialog.getOpenFileName(self,'读取 URL 列表','','UTF-8 文本 (*.txt);;所有文件 (*)')[0]
+        if not path:return
+        try:
+            with open(path,'rb') as f:data=f.read(2_000_001)
+            if len(data)>2_000_000:
+                return self.feedback.setText('文件过大，请拆分为 2 MB 以内的文本。')
+            self.urls.appendPlainText(data.decode('utf-8-sig'))
+            self.feedback.clear()
+        except (OSError,UnicodeError):
+            self.feedback.setText('无法读取文件，请使用 UTF-8 文本。')
+
+    def submit(self):
+        owner=self.parent()
+        try:
+            new,added,duplicates=catalog.import_urls(self.urls.toPlainText(),self.groups[self.group.currentText()],owner.sources)
+            if added:cfg.save(cfg.CONFIG,new)
+        except ValueError as exc:
+            return self.feedback.setText(str(exc))
+        except OSError:
+            return self.feedback.setText('保存失败，请检查数据目录的写入权限。')
+        owner.sources=new
+        self.summary=f'新增 {added} 个来源，跳过重复 {duplicates} 个。请到优选测速点「仅拉取」。'
+        self.accept()
+
+
 class SpeedSettingsDialog(QDialog):
     def __init__(self,parent,timeout=4,attempts=2):
         super().__init__(parent)
@@ -523,6 +576,10 @@ class NodeDetailDialog(QDialog):
 def iprows(records):
     return [(a,c,cfg.CITIES.get(c,CITIES.get(c,'未知')),ms) for a,c,ms in records]
 
+def candidate_rows(batch):
+    return [(a,'、'.join(sorted(groups)),'候选') for a,groups in batch.tags.items()]
+
+
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -598,7 +655,7 @@ class Window(QMainWindow):
         self.progress.setFixedHeight(4)
         self.progress.setVisible(False)
         body.addWidget(self.progress)
-        row(body,self.status,None,self.cancel)
+        row(body,self.status,self.cancel).setStretch(0,1)
         for setup in (self.home,self.speed,self.nodes,self.history,self.manage,self.preferences):
             page=QWidget()
             box=QVBoxLayout(page)
@@ -634,8 +691,7 @@ class Window(QMainWindow):
 
     def home(self,box):
         hero=card(box)
-        row(hero,label('从当前网络开始优选','section'),None,
-            button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
+        row(hero,label('当前网络概览','section'),None,button('前往优选测速',lambda:self.goto(1),'primary'))
         self.summary=label('','muted')
         self.summary.setWordWrap(True)
         hero.addWidget(self.summary)
@@ -647,7 +703,7 @@ class Window(QMainWindow):
             value=label('—','metric')
             tile.addWidget(value)
             self.metrics.append(value)
-        row(box,label('最近一次测速 · 前 10 名','section'),None,button('查看全部',lambda:self.goto(1)),button('复测前十',self.top_test))
+        row(box,label('最近一次测速 · 前 10 名','section'),None,button('复测前十',self.top_test))
         self.top=Grid(IP_COLS)
         self.top.set_empty('还没有优选结果','完成一次拉取和测速后，前 10 个入口会显示在这里。')
         box.addWidget(self.top,1)
@@ -769,11 +825,22 @@ class Window(QMainWindow):
         self.lookup.setPlaceholderText('搜索当前列表')
         self.lookup.setClearButtonEnabled(True)
         self.lookup.textChanged.connect(self.data_view)
-        row(box,self.view,self.lookup,None,button('启用 / 停用来源',self.toggle),button('导入 IP',self.import_ips))
+        self.toggle_button=button('启用 / 停用',self.toggle)
+        self.remove_button=button('移除来源',self.remove_sources)
+        self.ip_button=button('导入 IP',self.import_ips)
+        self.url_button=button('导入 URL 源…',self.import_sources,'primary')
+        row(box,self.view,self.lookup,None,self.toggle_button,self.remove_button,self.ip_button,self.url_button)
         self.pool=Grid(['地址','分类','状态'])
+        self.pool.setWordWrap(False)
+        header=self.pool.horizontalHeader()
+        for column in (1,2):
+            header.setSectionResizeMode(column,QHeaderView.Interactive)
+            header.resizeSection(column,146)
         self.pool.set_empty('当前列表为空','切换分类、清空搜索，或导入自己的候选 IP。')
         box.addWidget(self.pool,1)
-        box.addWidget(label('地点表用于解释 COLO 代码，入口以本机测速为准。','muted'))
+        self.pool_note=label('','muted')
+        self.pool_note.setWordWrap(True)
+        box.addWidget(self.pool_note)
 
     def preferences(self,box):
         panel=card(box)
@@ -866,13 +933,14 @@ class Window(QMainWindow):
                 raise ValueError('请只输入域名，勿包含协议、路径或端口')
             proxy=downloads.validate(self.proxy.text().strip())
             dark=self.theme.currentIndex()==1
+            theme_changed=dark!=bool(self.options.get('dark_mode'))
             channel='preview' if self.channel.currentIndex()==1 else 'stable'
             self.options.update(host=host,proxy=proxy,core=self.core.text().strip(),
                 network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()],
                 dark_mode=dark,update_channel=channel,sample_count=self.count.value(),
                 sample_version=4+2*self.version.currentIndex(),sample_port=self.port.value())
             cfg.save(cfg.PREFS,self.options)
-            self.apply_theme()
+            if theme_changed:self.apply_theme()
             self.update_method_hint()
             if not quiet:self.say('设置已保存')
             self.describe()
@@ -895,13 +963,22 @@ class Window(QMainWindow):
         recent=self.db.history(self.active)
         self.batch=self.db.load(recent[0][0]) if recent else jobs.Batch()
         latest=next((r for r in recent if r[4] in ('测速','一键优选','历史复测') or r[6]),None)
-        self.last=self.db.load(latest[0]) if latest else jobs.Batch()
+        if not latest:self.last=jobs.Batch()
+        elif latest==recent[0]:self.last=self.batch
+        else:self.last=self.db.load(latest[0])
         self.render()
 
-    def render(self):
-        self.search.clear()
+    def render(self,prepared=None):
+        if prepared is None:
+            self.candidates=candidate_rows(self.batch)
+            self.speed_rows=iprows(self.last.rows)
+        else:
+            self.candidates,results=prepared
+            if results is not None:self.speed_rows=results
+        with QSignalBlocker(self.search):
+            self.search.clear()
         self.filter()
-        self.top.show_rows(iprows(self.last.rows[:10]))
+        self.top.show_rows(self.speed_rows[:10])
         for w,v in zip(self.metrics,(len(self.batch.tags),len(self.last.rows),
                 f'{min(r[2] for r in self.last.rows)} ms' if self.last.rows else '—',
                 len(self.db.history(self.active)))):
@@ -948,7 +1025,7 @@ class Window(QMainWindow):
 
     def filter(self):
         text=self.search.text().strip().casefold()
-        rows=[r for r in iprows(self.last.rows) if not text or text in str(r).casefold()]
+        rows=[r for r in self.speed_rows if text in str(r).casefold()] if text else self.speed_rows
         if not self.last.rows:
             self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
         elif not rows:
@@ -958,20 +1035,52 @@ class Window(QMainWindow):
 
     def data_view(self):
         i=self.view.currentIndex()
+        self.toggle_button.setVisible(i==1)
+        self.remove_button.setVisible(i==1)
+        self.ip_button.setVisible(i==0)
+        self.url_button.setVisible(i!=2)
+        self.pool_note.setText(['可导入本地 IP 列表，或添加 URL 源后到优选测速拉取。',
+            '来源按目标地区参与拉取。新增或启用后，请到「优选测速」点「仅拉取」更新候选池。',
+            '地点表用于解释 COLO 代码，入口以本机测速为准。'][i])
         text=self.lookup.text().strip().lower()
-        if i==0:all_rows=[(a,'、'.join(sorted(groups)),'候选') for a,groups in self.batch.tags.items()]
+        if i==0:all_rows=self.candidates
         elif i==1:all_rows=[(u,d['group'],'启用' if d['enabled'] else '停用') for u,d in self.sources.items()]
         else:all_rows=[(c,regions.COUNTRIES.get(c,'—'),cfg.CITIES.get(c,name)) for c,name in CITIES.items()]
         self.pool.items.headers=[['IP 与端口','来源','状态'],['来源 URL','地区','状态'],['COLO','国家 / 地区','地点']][i]
-        rows=[r for r in all_rows if not text or text in str(r).lower()]
+        rows=[r for r in all_rows if text in str(r).lower()] if text else all_rows
         if not all_rows:
             self.pool.set_empty('当前列表为空','切换分类、清空搜索，或导入自己的候选 IP。')
         elif not rows:
             self.pool.set_empty('没有匹配的数据','调整搜索关键词或切换分类后重试。')
         self.pool.show_rows(rows)
 
+    def import_sources(self):
+        if self.worker:return self.say('请等待当前任务结束后再导入来源')
+        dialog=SourceDialog(self)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            with QSignalBlocker(self.view),QSignalBlocker(self.lookup):
+                self.view.setCurrentIndex(1)
+                self.lookup.clear()
+            self.data_view()
+            self.pool.scrollToBottom()
+            self.say(dialog.summary)
+
+    def remove_sources(self):
+        if self.worker:return self.say('请等待当前任务结束后再移除来源')
+        selected={r[0] for r in self.pool.chosen()}
+        if self.view.currentIndex()!=1 or not selected:return self.say('请选中要移除的自定义来源')
+        if selected.intersection(cfg.DEFAULTS):return self.say('内置来源可停用，请仅选择自定义来源移除')
+        new={k:v for k,v in self.sources.items() if k not in selected}
+        if not new:return self.say('请至少保留一个来源')
+        if QMessageBox.question(self,'移除来源',f'移除 {len(selected)} 个来源？已有候选和历史会保留。')!=QMessageBox.Yes:return
+        try:cfg.save(cfg.CONFIG,new)
+        except OSError:return self.say('来源保存失败，请检查数据目录权限')
+        self.sources=new
+        self.data_view()
+        self.say(f'已移除 {len(selected)} 个来源')
+
     def toggle(self):
-        if self.worker:return
+        if self.worker:return self.say('请等待当前任务结束后再切换来源')
         if self.view.currentIndex()!=1 or not self.pool.chosen():
             return self.say('请在社区数据源中选中一项或多项')
         new={k:v.copy() for k,v in self.sources.items()}
@@ -1079,12 +1188,22 @@ class Window(QMainWindow):
             source=jobs.Batch(tags={**self.batch.tags,**arg.tags},origins=self.batch.origins)
         options=self.options.copy()
         def run():
+            attempted=0
+            last_update=0
             def emit(k,v):
+                nonlocal attempted,last_update
                 if k=='batch':
                     batch,msg=v
                     self.db.save(batch)
-                    self.messages.put(('batch',msg))
-                elif k in ('status','begin','row','failed'):
+                    results=iprows(batch.rows) if mode in ('测速','一键优选') else None
+                    self.messages.put(('batch',(batch,msg,candidate_rows(batch),results)))
+                elif k in ('row','failed'):
+                    attempted+=1
+                    now=time.monotonic()
+                    if now-last_update>=.075:
+                        self.messages.put(('progress',attempted))
+                        last_update=now
+                elif k in ('status','begin'):
                     self.messages.put((k,v))
             jobs.run(source,mode,options,self.sources,'全部',arg,self.stop,emit)
         self.request(mode,run)
@@ -1358,17 +1477,21 @@ class Window(QMainWindow):
 
     def poll(self):
         dirty=False
+        progress=None
+        status=None
         for _ in range(500):
             try:k,v=self.messages.get_nowait()
             except queue.Empty:break
-            if k=='status':self.say(v)
+            if k=='status':status=v
             elif k=='begin':self.progress.setRange(0,v)
-            elif k in ('row','failed'):
-                self.attempted+=1
-                self.progress.setValue(self.attempted)
+            elif k=='progress':progress=v
             elif k=='batch':
-                self.reload()
-                self.say(v)
+                batch,status,candidates,results=v
+                self.batch=batch
+                if results is not None:self.last=batch
+                self.attempted=batch.meta.get('attempted',0)
+                progress=None
+                self.render((candidates,results))
             elif k=='node':
                 event,data=v
                 if event=='running':
@@ -1382,6 +1505,10 @@ class Window(QMainWindow):
                 elif event=='error':self.say(data)
                 dirty=True
             elif k=='finish':
+                if status is not None:
+                    self.say(status)
+                    status=None
+                progress=None
                 kind,result,error=v
                 self.worker=None
                 self.network.setEnabled(True)
@@ -1428,6 +1555,10 @@ class Window(QMainWindow):
                 elif kind in ('迁移','备份'):
                     self.reload()
                     self.say(result)
+        if status is not None:self.say(status)
+        if progress is not None:
+            self.attempted=progress
+            self.progress.setValue(progress)
         if dirty:self.refresh_nodes()
 
     def closeEvent(self,event):

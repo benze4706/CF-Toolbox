@@ -1,7 +1,7 @@
 name: Build Windows release
 on:
   push:
-    branches: ['development/v1.1']
+    branches: ['main']
     paths: ['.github/workflows/preview.yml']
   workflow_dispatch:
 permissions:
@@ -67,7 +67,7 @@ jobs:
           $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
           RunChecked $setup $installArgs
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.1') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.2') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
           $startLink = Join-Path $programs 'CF Toolbox\CF Toolbox.lnk'
@@ -84,13 +84,13 @@ jobs:
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
       - name: Package source and checksums
         run: |
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.1/ -o dist/CF-Toolbox-v1.1.1-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.2/ -o dist/CF-Toolbox-v1.1.2-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.1-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.2-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: dist/CF-Toolbox-v1.1.1-*
+          path: dist/CF-Toolbox-v1.1.2-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -105,30 +105,35 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.1"
-          title="CF Toolbox v1.1.1 · Windows 正式版"
+          tag="v1.1.2"
+          title="CF Toolbox v1.1.2 · Windows 正式版"
           cat > notes.md <<EOF
           **Windows x64** · 推荐下载 **Setup-x64.exe**，免安装请选择 **Windows-x64.zip**。内置 Xray-core v26.11.9，安装包未签名。升级前请退出程序并备份数据。
 
           ### 本次更新
-          - 节点检测新增综合、AI、影音最低分，可与状态和关键词一起筛选。点「重置筛选」恢复全部结果。
-          - 评分、入口耗时和查询耗时按数值排序，缺失值排在末尾。
-          - 修复历史详情沿用其他批次检测范围的问题。遇到损坏的历史记录会提示错误，并保留当前输入。
+          - 「仅拉取」和「一键优选」统一放在优选测速页。工作台保留网络概览、测速入口和复测前十。
+          - 数据管理支持批量粘贴 URL 或读取 UTF-8 TXT，可选择分组、启停及移除自定义来源。重复地址保留原设置。
+          - 合并测速进度刷新，在后台整理候选和测速结果。搜索时复用已生成的表格，任务结束后省去重复读取。
+
+          ### 如何添加来源
+          **数据管理 → 导入 URL 源 → 选择分组 → 保存来源**，然后到「优选测速」选择匹配的目标地区并点「仅拉取」。已有候选时，「一键优选」会复用候选池。
+
+          每行填写一个提供 IP 列表的公开 HTTP(S) 地址。请勿填写私密订阅、账号凭据或带查询参数的地址。
 
           ### 界面预览
-          以下截图使用模拟数据。评分仅供比较，无法保证账号登录或实际播放。
+          以下截图使用示例数据。
 
-          **节点筛选** · 综合至少 80 分、AI 至少 75 分、影音至少 80 分，8 条中有 5 条同时达标。
+          **数据管理**
 
-          ![节点最低分组合筛选](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/nodes.png)
+          ![社区数据源管理](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/sources.png)
 
-          **评分详情** · 双击节点查看各平台的分值和判断依据。
+          **批量导入 URL 源**
 
-          ![逐平台评分详情](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/scores.png)
+          ![批量导入地址和选择分组](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/import.png)
 
-          **优选测速** · 查看入口城市和 HTTPS 耗时，再将选中结果带入节点检测。
+          **工作台**
 
-          ![优选测速](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.1/speed.png)
+          ![网络概览与前往优选测速](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/home.png)
           EOF
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"

@@ -40,6 +40,33 @@ def public(url):
         return bool(re.fullmatch(r'[A-Za-z0-9.-]+\.[A-Za-z]{2,}',host)) and not host.endswith(('.local','.localhost'))
 
 
+def import_urls(text,group,sources):
+    """Validate the entire paste before changing the local source list."""
+    if group not in cfg.SOURCES:
+        raise ValueError('请选择来源分组')
+    result=dict(sources)
+    count=duplicates=0
+    for number,line in enumerate(text.lstrip('\ufeff').splitlines(),1):
+        url=line.strip()
+        if not url or url.startswith('#'):continue
+        count+=1
+        if count>2000:raise ValueError('每次最多导入 2000 条来源')
+        try:
+            u=urlsplit(url)
+            if (len(url)>2048 or re.search(r'[\s\\?#\x00-\x1f\x7f]',url)
+                    or not public(url) or u.port==0 or u.netloc.endswith(':')
+                    or '..' in u.hostname or u.hostname.startswith('.')):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f'第 {number} 行无效，请填写不含凭据、查询参数或片段的公开 HTTP(S) 地址') from None
+        if url in result:
+            duplicates+=1
+        else:
+            result[url]=dict(group=group,enabled=True)
+    if not count:raise ValueError('请填写至少一条 URL')
+    return result,count-duplicates,duplicates
+
+
 def manifest(text):
     obj=json.loads(text)
     if not isinstance(obj,dict) or not obj or len(obj)>2000:

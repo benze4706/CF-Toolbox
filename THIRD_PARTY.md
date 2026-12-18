@@ -13,3 +13,5 @@ unlock_checks.py adapts provider endpoint choices, probe interpretation and serv
 The broader unlock-status taxonomy was informed by oneclickvirt/UnlockTests at commit 34130f71192f8afe549ee1e1a9d07d29540c7fbb (Apache License 2.0), https://github.com/oneclickvirt/UnlockTests. No Go source or binary from that project is redistributed.
 
 Version 1.1.1 adds no third-party dependencies. Release screenshots show CF Toolbox with simulated results.
+
+Version 1.1.2 uses the existing Qt and Python dependencies for source import. No new dependencies are bundled.

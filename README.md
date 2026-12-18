@@ -1,6 +1,15 @@
-# CF Toolbox v1.1.1
+# CF Toolbox v1.1.2
 
-Windows x64 正式版，尚未数字签名。[下载正式版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.1) · [全部发行版](https://github.com/benze4706/CF-Toolbox/releases)
+Windows x64 正式版，尚未数字签名。[下载正式版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.2) · [全部发行版](https://github.com/benze4706/CF-Toolbox/releases)
+
+## 添加 URL 数据源
+
+工作台的「前往优选测速」打开测速页。「仅拉取」和「一键优选」只在测速页提供。
+
+1. 在「数据管理」的候选池或社区数据源中点「导入 URL 源…」。选择来源分组，粘贴公开 IP 列表地址或读取 UTF-8 TXT 文件（最多 2 MB）。每行一个 HTTP(S) URL，每次最多 2000 条，空行和以 # 开头的行会跳过。不要填写凭据、私密订阅、查询参数或片段。
+2. 保存前会校验整批地址。新增来源默认启用，完全相同的地址保留原分组和启停状态。地址保存在本机 sources.json，保存不会发起下载。
+3. 到「优选测速」选择与来源匹配的目标地区，点「仅拉取」更新候选池，再点「一键优选」。已有候选时直接优选会复用候选。全球匹配所有分组，亚洲匹配除美国外的分组，单一地区只匹配对应分组。
+4. 可在社区数据源中批量启停来源，或移除自定义来源。已有候选和历史记录会保留。
 
 ## 运行与安装
 
@@ -16,7 +25,7 @@ Windows x64 正式版，尚未数字签名。[下载正式版](https://github.co
 
 ## 源码与验证
 
-源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 35 项覆盖评分、详情与状态筛选、界面交互、测速参数、抽样弹窗、节点命名、解锁检测、图标资源、Xray 更新、代理链、安装和恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
+源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 39 项覆盖评分、详情与状态筛选、界面交互、测速参数、抽样弹窗、节点命名、解锁检测、图标资源、Xray 更新、代理链、安装和恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
 
 准备干净的 v1.0 Windows x64 runtime、PySide6-Essentials 6.8.3 与 shiboken6 6.8.3 的 win_amd64 轮子，以及经过 SHA-256 固定的 Xray-core v26.11.9 `Xray-windows-64.zip`，执行 `python build_preview.py runtime wheels xray.zip`。在 Windows 使用 Inno Setup 6 编译 preview.iss，编译之前请确保 dist/staging 为刚生成的原始目录。源码包含许可证说明及校验值，参见 THIRD_PARTY.md。旧版 build.py 仅用于 v1.0。
 

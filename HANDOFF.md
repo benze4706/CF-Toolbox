@@ -1,8 +1,12 @@
 # CF Toolbox 迭代交接
 
-**继续迭代关键词：`CF-TOOLBOX-HANDOFF-v1.1.0`**
+**继续迭代关键词：`CF-TOOLBOX-HANDOFF-v1.1.2`**
 
 最后更新：2026-12-18
+
+## v1.1.2 迭代
+
+用户确认合并开发分支，以 main 为主分支并从 main 发布 v1.1.2。工作台去重，数据管理增加 URL 源导入与移除，测速进度合并刷新，后台准备表格并缓存。桌面测试 39 项，旧版 146 项。截图位于 docs/v1.1.2。请检查 GitHub 最新 release 和工作流确认发布状态。
 
 ## v1.1.1 迭代（CF-TOOLBOX-HANDOFF-v1.1.1）
 
@@ -41,7 +45,8 @@
 ```powershell
 cd "C:\Users\Administrator\Documents\Codex\2026-12-18\new-chat-3\work\CF-Toolbox-v1.1"
 git status
-git pull origin development/v1.1
+git switch main
+git pull --ff-only origin main
 ```
 
 运行桌面测试（本机测试依赖缓存在 `work\pydeps`）：
@@ -86,5 +91,5 @@ python build_preview.py $runtime "$work\wheels" "$work\Xray-windows-64-v26.11.9.
 ## 新会话提示词
 
 ```text
-先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.1），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
+先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.2），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
 ```

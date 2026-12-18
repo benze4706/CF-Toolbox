@@ -50,6 +50,98 @@ class Preview(unittest.TestCase):
         self.w.start(mode)
         self.wait()
 
+    def test_url_source_dialog_and_fetch(self):
+        w=self.w
+        w.goto(4)
+        src='https://example.org/asia.txt'
+        original='https://example.org/list'
+        w.sources[original]['enabled']=False
+        file=self.p/'urls.txt'
+        file.write_text('# list\n'+original+'\n'+src,encoding='utf-8-sig')
+        def submit(dialog):
+            dialog.group.setCurrentText('日本')
+            dialog.urls.setPlainText(src)
+            with patch.object(d.QFileDialog,'getOpenFileName',return_value=(str(file),'')):
+                dialog.read_file()
+            dialog.submit()
+            self.assertIn('跳过重复 2',dialog.summary)
+            return dialog.result()
+        with patch.object(d.SourceDialog,'exec',submit):w.url_button.click()
+        self.assertEqual(w.view.currentIndex(),1)
+        self.assertTrue(w.remove_button.isVisible())
+        self.assertEqual(self.fetch.call_count,0)
+        self.assertEqual(w.sources[src],dict(group='jp',enabled=True))
+        self.assertEqual(w.sources[original],dict(group='hk',enabled=False))
+        self.assertEqual(d.cfg.load_sources_safe()[0],w.sources)
+        self.run_job('拉取')
+        self.assertEqual(self.fetch.call_count,1)
+        self.assertEqual(self.fetch.call_args.args[0],src)
+        w.lookup.setText('asia.txt')
+        w.pool.selectRow(0)
+        with patch.object(d.QMessageBox,'question',return_value=d.QMessageBox.Yes):
+            w.remove_sources()
+        self.assertNotIn(src,d.cfg.load_sources_safe()[0])
+        self.assertEqual(len(w.batch.tags),2)
+
+    def test_url_source_rejects_invalid_and_preserves_state(self):
+        w=self.w
+        before=w.sources.copy()
+        dialog=d.SourceDialog(w)
+        for url in ('ftp://example.org/a','https://localhost/a','https://127.0.0.1/a',
+                    'https://[broken','https://example.org:99999/a','https://example.org/a?q=1',
+                    'https://example.org/a b','https://example.org/a#part'):
+            dialog.urls.setPlainText('https://example.org/new\n'+url)
+            dialog.submit()
+            self.assertIn('第 2 行',dialog.feedback.text())
+            self.assertNotIn(url,dialog.feedback.text())
+            self.assertEqual(w.sources,before)
+        dialog.urls.setPlainText('https://example.org/new')
+        with patch.object(d.cfg,'save',side_effect=OSError):
+            dialog.submit()
+        self.assertIn('保存失败',dialog.feedback.text())
+        self.assertEqual(w.sources,before)
+        self.assertEqual(dialog.result(),0)
+
+    def test_single_pull_entry(self):
+        w=self.w
+        buttons=w.findChildren(d.QPushButton)
+        for name in ('仅拉取','一键优选'):
+            found=[b for b in buttons if b.text()==name]
+            self.assertEqual(len(found),1)
+            self.assertTrue(w.stack.widget(1).isAncestorOf(found[0]))
+        next(b for b in buttons if b.text()=='前往优选测速').click()
+        self.assertEqual(w.stack.currentIndex(),1)
+        self.assertIsNone(w.worker)
+
+    def test_large_batch_progress_and_cached_tables(self):
+        w=self.w
+        def simulate(old,mode,options,sources,group,arg,stop,emit):
+            batch=d.jobs.Batch(meta=dict(mode=mode,network=w.active,attempted=10000))
+            emit('begin',10000)
+            for i in range(10000):
+                key=f'192.0.2.1:{i+1}'
+                batch.tags[key]={'本地'}
+                if i%2:emit('failed',(key,'timeout'))
+                else:
+                    batch.rows.append((key,'HKG',i))
+                    emit('row',batch.rows[-1])
+            emit('batch',(batch,'完成'))
+        with patch.object(d.jobs,'run',simulate),patch.object(w.db,'load',side_effect=AssertionError), \
+             patch.object(w,'apply_theme',side_effect=AssertionError):
+            w.start('一键优选')
+            w.worker.join(6)
+            self.assertFalse(w.worker.is_alive())
+            self.assertLess(w.messages.qsize(),100)
+            w.poll()
+        self.assertEqual(w.attempted,10000)
+        self.assertEqual(len(w.results.items.rows),5000)
+        self.assertEqual(len(w.pool.items.rows),10000)
+        with patch.object(d,'candidate_rows',side_effect=AssertionError),patch.object(d,'iprows',side_effect=AssertionError):
+            w.lookup.setText(':10000')
+            w.search.setText(':9999')
+            self.assertEqual(len(w.pool.items.rows),1)
+            self.assertEqual(len(w.results.items.rows),1)
+
     def test_reuse_and_preview(self):
         w=self.w
         self.run_job('拉取')
