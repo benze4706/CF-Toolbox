@@ -190,9 +190,29 @@ class Data(QAbstractTableModel):
         self.order=(i,order==Qt.DescendingOrder) if i>=0 else None
         self.replace(self.rows)
 
+
+class FilterHeader(QHeaderView):
+    def __init__(self,orientation,parent=None,filter_column=-1,on_filter=None):
+        super().__init__(orientation,parent)
+        self.filter_column=filter_column
+        self.on_filter=on_filter
+        self.setSectionsClickable(True)
+
+    def mousePressEvent(self,event):
+        if self.filter_column>=0 and event.button()==Qt.LeftButton:
+            point=event.position().toPoint()
+            if self.logicalIndexAt(point)==self.filter_column:
+                if self.on_filter:self.on_filter(self.mapToGlobal(point))
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+
 class Grid(QTableView):
-    def __init__(self,headers):
+    def __init__(self,headers,filter_column=None,on_filter=None):
         super().__init__()
+        if filter_column is not None:
+            self.setHorizontalHeader(FilterHeader(Qt.Horizontal,self,filter_column,on_filter))
         self.items=Data(headers)
         self.setModel(self.items)
         self.setShowGrid(False)
@@ -206,7 +226,8 @@ class Grid(QTableView):
         self.horizontalHeader().setMinimumSectionSize(90)
         self.horizontalHeader().setSortIndicator(-1,Qt.AscendingOrder)
         self.setSortingEnabled(True)
-        self.doubleClicked.connect(lambda _:self.copy())
+        self.open_handler=None
+        self.doubleClicked.connect(self.activate)
         QShortcut(QKeySequence.Copy,self,activated=self.copy).setContext(Qt.WidgetShortcut)
         self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.customContextMenuRequested.connect(self.menu)
@@ -219,6 +240,12 @@ class Grid(QTableView):
         self.empty_title=str(title)
         self.empty_hint=str(hint)
         self.viewport().update()
+
+    def activate(self,index):
+        if self.open_handler is not None:
+            self.open_handler()
+        else:
+            self.copy()
 
     def set_empty_colors(self,title,hint):
         self.empty_title_color=QColor(title)
@@ -408,6 +435,63 @@ class NodeNamingDialog(QDialog):
     def values(self):
         return self.template.text().strip()
 
+
+class NodeDetailDialog(QDialog):
+    def __init__(self,parent,record,selected=None):
+        super().__init__(parent)
+        self.setObjectName('base')
+        if parent is not None:self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle('节点详情与可用性评分')
+        self.setModal(True)
+        self.resize(760,520)
+        self.setMinimumSize(640,420)
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(24,22,24,20)
+        layout.setSpacing(12)
+        header=row(layout,label('节点详情与可用性评分','section'),None,label(str(record[7] or '—'),'metric'))
+        info=label(f'{record[0]}  ·  入口 COLO {record[1]}  ·  入口 HTTPS {record[2]} ms  ·  出口 {record[3]} ({record[4]})  ·  查询 {record[5]} ms','muted')
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        statuses=None
+        if len(record)>9 and record[9]:
+            try:
+                parsed=json.loads(record[9]) if isinstance(record[9],str) else record[9]
+                if isinstance(parsed,list) and len(parsed)==len(unlock_checks.SERVICE_ORDER):
+                    statuses=[str(value) for value in parsed]
+            except (TypeError,ValueError):
+                statuses=None
+        self.statuses=statuses
+        self.breakdown=None
+        self.table=None
+        if statuses is not None:
+            if not selected:
+                selected=[name for name,status in zip(unlock_checks.SERVICE_ORDER,statuses) if status!='未测']
+            breakdown=unlock_checks.score_breakdown(statuses,selected)
+            self.breakdown=breakdown
+            ai='—' if breakdown['ai'] is None else f'{breakdown["ai"]} 分'
+            video='—' if breakdown['video'] is None else f'{breakdown["video"]} 分'
+            summary=label(f'AI 评分：{ai}  ·  影音评分：{video}  ·  已评分 {breakdown["measured"]}/{breakdown["expected"]} 个平台','section')
+            layout.addWidget(summary)
+            table=Grid(['平台','状态','分值','判定依据'])
+            header_view=table.horizontalHeader()
+            header_view.setSectionResizeMode(0,QHeaderView.ResizeToContents)
+            header_view.setSectionResizeMode(1,QHeaderView.Stretch)
+            header_view.setSectionResizeMode(2,QHeaderView.ResizeToContents)
+            header_view.setSectionResizeMode(3,QHeaderView.Stretch)
+            table.setSortingEnabled(False)
+            table.set_empty('没有可评分的平台','本次选择仅包含出口查询，或所选平台均未执行检测。')
+            table.show_rows((f'{item["category"]} · {item["name"]}',item['status'],item['points'],item['reason']) for item in breakdown['items'])
+            self.table=table
+            layout.addWidget(table,1)
+        else:
+            notice=label(record[8] or '该记录没有结构化平台状态。','muted')
+            notice.setWordWrap(True)
+            layout.addWidget(notice)
+        note=label('评分规则：可用 100 · 推断可用 80 · 仅原创/仅部分 60 · 可达 50 · 未确认 35 · 受限/不可用/失败 0；未测不计入平均。评分只表示本次探测的相对可用性，不代表账号、订阅或实际播放保证。','muted')
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        row(layout,None,button('关闭',self.accept,'primary'))
+
 def iprows(records):
     return [(a,c,cfg.CITIES.get(c,CITIES.get(c,'未知')),ms) for a,c,ms in records]
 
@@ -595,18 +679,23 @@ class Window(QMainWindow):
         self.exit_filter.setPlaceholderText('按入口、出口地区或状态筛选')
         self.exit_filter.setClearButtonEnabled(True)
         self.exit_filter.textChanged.connect(self.refresh_nodes)
-        row(box,self.exit_filter,None,button('命名规则…',self.node_naming),
+        self.node_detail_button=button('查看详情',self.node_details)
+        self.node_detail_button.setEnabled(False)
+        row(box,self.exit_filter,None,self.node_detail_button,button('命名规则…',self.node_naming),
             button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
-        self.nodes_table=Grid(['节点 / 入口','入口 COLO','入口 HTTPS','出口 IP','出口地区','出口查询','状态','解锁概况'])
+        self.status_filter='全部'
+        self.nodes_table=Grid(['节点 / 入口','入口 COLO','入口 ms','出口 IP','出口地区','查询 ms','状态 ▾','评分'],
+                              filter_column=6,on_filter=self.node_status_menu)
         header=self.nodes_table.horizontalHeader()
         header.setSectionResizeMode(0,QHeaderView.Stretch)
-        for column in range(1,7):header.setSectionResizeMode(column,QHeaderView.ResizeToContents)
-        header.setSectionResizeMode(7,QHeaderView.Stretch)
-        header.setMinimumSectionSize(58)
-        self.nodes_table.setToolTip('选择一行查看 ｜ 可用：服务自身或边缘确认；可达（推断）：按出口地区推断，仍需实际登录验证。')
+        for column in range(1,8):header.setSectionResizeMode(column,QHeaderView.ResizeToContents)
+        header.setMinimumSectionSize(52)
+        header.setToolTip('点击「状态」列标题按检测状态筛选；其余列标题可排序。')
+        self.nodes_table.open_handler=self.node_details
+        self.nodes_table.setToolTip('可用评分为本次探测的估算分；双击行或点「查看详情」查看各平台分值与判定依据。')
         self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         box.addWidget(self.nodes_table,1)
-        self.detail=label('选中一行查看出口组织及各 AI / 影音平台状态。可用/受限为服务信号；可达（推断）仍需实际登录验证。','muted')
+        self.detail=label('选中一行查看评分摘要，双击或点击「查看详情」查看各 AI / 影音平台的判定依据。','muted')
         self.detail.setWordWrap(True)
         self.detail.setMaximumHeight(170)
         box.addWidget(self.detail)
@@ -883,12 +972,13 @@ class Window(QMainWindow):
         self.node_rows={}
         for raw in data['rows']:
             old_message=raw[7] if len(raw)==8 else ''
-            row=list(raw[:9])+['']*(9-len(raw[:9]))
+            row=list(raw[:10])+['']*(10-len(raw[:10]))
             if len(raw)==8:
                 row[8]=old_message
                 row[7]='—'
             if row[0]:
                 self.node_rows[row[0]]=row
+        self.status_filter='全部'
         self.exit_filter.clear()
         self.refresh_nodes()
         self.render_history()
@@ -1025,6 +1115,7 @@ class Window(QMainWindow):
         self.live.clear()
         self.live_names.clear()
         self.node_rows.clear()
+        self.status_filter='全部'
         self.exit_filter.clear()
         if not self.node_mode.currentIndex():self.preview()
         else:self.refresh_nodes()
@@ -1036,8 +1127,9 @@ class Window(QMainWindow):
         self.node_mode.blockSignals(False)
         self.live.clear()
         self.live_names.clear()
-        self.node_rows={a:[a,c,ms,'—','—','—','待检测','—',''] for a,c,_,ms in
+        self.node_rows={a:[a,c,ms,'—','—','—','待检测','—','',''] for a,c,_,ms in
                        (self.results.chosen() or self.results.items.rows)}
+        self.status_filter='全部'
         self.exit_filter.clear()
         self.refresh_nodes()
         if self.stack.currentIndex()!=2:self.goto(2)
@@ -1045,17 +1137,50 @@ class Window(QMainWindow):
 
     def refresh_nodes(self):
         query=self.exit_filter.text().strip().lower()
-        rows=[r for r in self.node_rows.values() if query in str(r[:8]).lower()]
+        status=getattr(self,'status_filter','全部')
+        rows=[r for r in self.node_rows.values() if query in str(r[:8]).lower()
+              and (status=='全部' or len(r)>6 and r[6]==status)]
+        self.nodes_table.items.headers[6]='状态 ▾' if status=='全部' else f'状态（{status}）'
+        self.nodes_table.items.headerDataChanged.emit(Qt.Horizontal,6,6)
         if self.node_rows and not rows:
-            self.nodes_table.set_empty('没有匹配的节点','调整筛选关键词后重试。')
+            self.nodes_table.set_empty('没有匹配的节点',f'当前状态筛选：{status}；调整表头筛选或搜索关键词后重试。')
         elif not self.node_rows:
             self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         self.nodes_table.show_rows(rows)
+        if hasattr(self,'detail'):
+            self.details()
+
+    def build_status_menu(self):
+        menu=QMenu(self)
+        for status in ('全部','待检测','排队中','检测中','成功','失败','已停止','未完成'):
+            action=menu.addAction(('✓ ' if status==getattr(self,'status_filter','全部') else '    ')+status)
+            action.triggered.connect(lambda checked=False,value=status:self.set_status_filter(value))
+        return menu
+
+    def node_status_menu(self,pos):
+        self.build_status_menu().exec(pos)
+
+    def set_status_filter(self,status):
+        if status not in ('全部','待检测','排队中','检测中','成功','失败','已停止','未完成'):
+            return
+        self.status_filter=status
+        self.refresh_nodes()
 
     def details(self):
         selected=self.nodes_table.chosen()
-        self.detail.setText(selected[0][8] if selected and len(selected[0])>8 and selected[0][8]
-            else '选中一行查看出口组织及各 AI / 影音平台状态。可用/受限为服务信号；可达（推断）仍需实际登录验证。')
+        self.node_detail_button.setEnabled(bool(selected))
+        if selected:
+            row=selected[0]
+            self.detail.setText(f'{row[0]} · 评分 {row[7] or "—"} · 出口 {row[3]} ({row[4]}) · 双击或点击「查看详情」查看各平台判定依据')
+        else:
+            self.detail.setText('选中一行查看评分摘要，双击或点击「查看详情」查看各 AI / 影音平台的判定依据。')
+
+    def node_details(self):
+        selected=self.nodes_table.chosen()
+        if not selected:
+            return self.say('请先选择一条节点记录')
+        dialog=NodeDetailDialog(self,selected[0],getattr(self,'node_services',None))
+        dialog.exec()
 
     def node_file(self):
         if self.worker:return
@@ -1107,9 +1232,10 @@ class Window(QMainWindow):
             self.live_names.clear()
         for key,_ in items:
             r=self.node_rows.get(key,[key,'—','—'])
-            self.node_rows[key]=r[:3]+['—','—','—','排队中','—','']
+            self.node_rows[key]=r[:3]+['—','—','—','排队中','—','','']
         self.live.update(originals)
         self.live_names.update(base_names)
+        self.status_filter='全部'
         self.exit_filter.clear()
         self.refresh_nodes()
         self.node_services=list(SERVICE_MODES[self.service.currentText()])
@@ -1191,9 +1317,10 @@ class Window(QMainWindow):
                     for a in data:self.node_rows[a][6]='检测中'
                 elif event=='row':
                     a,ip,cc,org,ms,err,*services=data
-                    summary='未检测' if err else unlock_checks.summarize(services,self.node_services)
+                    summary='未检测' if err else unlock_checks.score_label(services,self.node_services)
                     msg=err or unlock_checks.detail(org,services,self.node_services)
-                    self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',summary,msg]
+                    self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',summary,msg,
+                                           '' if err else json.dumps(services,ensure_ascii=False)]
                 elif event=='error':self.say(data)
                 dirty=True
             elif k=='finish':

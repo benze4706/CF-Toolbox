@@ -1,4 +1,4 @@
-name: Build Windows preview
+name: Build Windows release
 on:
   push:
     branches: ['development/v1.1']
@@ -44,25 +44,43 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
           if ($LASTEXITCODE) { exit 1 }
-          $target = Join-Path $env:RUNNER_TEMP '试装 预览'
+          $target = Join-Path $env:RUNNER_TEMP '试装 正式版'
           $setup = (Resolve-Path dist/*-Setup-x64.exe).Path
           function RunChecked($file,$options) {
             $proc = Start-Process -FilePath $file -ArgumentList $options -PassThru -Wait
             if ($proc.ExitCode -ne 0) { throw "Failed $file" }
           }
+          $desktop = [Environment]::GetFolderPath('DesktopDirectory')
+          $oldDesktop = @('CF Toolbox 预览版.lnk','CF Toolbox v1.0.lnk')
+          foreach ($name in $oldDesktop) { New-Item -ItemType File -Path (Join-Path $desktop $name) -Force | Out-Null }
+          $oldGroup = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CF Toolbox Preview'
+          New-Item -ItemType Directory -Path $oldGroup -Force | Out-Null
+          New-Item -ItemType File -Path (Join-Path $oldGroup 'old.lnk') -Force | Out-Null
           RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
-          $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox-Preview_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.7') { throw 'Registration failed' }
+          $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
+          $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
+          $startLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\CF Toolbox\CF Toolbox.lnk'
+          if (-not (Test-Path $desktopLink) -or -not (Test-Path $startLink)) { throw 'Shortcut missing' }
+          $shell = New-Object -ComObject WScript.Shell
+          $expectedTarget = (Resolve-Path "$target\CF-Toolbox.exe").Path
+          foreach ($linkPath in @($desktopLink,$startLink)) {
+            $actualTarget = [IO.Path]::GetFullPath($shell.CreateShortcut($linkPath).TargetPath)
+            if ($actualTarget -ne $expectedTarget) { throw 'Shortcut target mismatch' }
+          }
+          foreach ($name in $oldDesktop) { if (Test-Path (Join-Path $desktop $name)) { throw 'Old desktop shortcut was not removed' } }
+          if (Test-Path $oldGroup) { throw 'Old start menu group was not removed' }
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.7/ -o dist/CF-Toolbox-v1.1.0-alpha.7-Source.zip HEAD
+          if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.0/ -o dist/CF-Toolbox-v1.1.0-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.7-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
-          name: preview
-          path: dist/CF-Toolbox-v1.1.0-alpha.7-*
+          name: windows-release
+          path: dist/CF-Toolbox-v1.1.0-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -71,18 +89,18 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: preview
+          name: windows-release
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.0-alpha.7"
-          title="CF Toolbox v1.1.0-alpha.7 · Windows 预览版"
-          notes="界面与内核升级：新增原创矢量应用图标；节点检测默认检测出口、5 个 AI 平台和 5 个影音平台，结果区显示解锁概况及逐平台状态（可用、仅部分、受限、推断可达、失败）。随包集成 Xray-core v26.11.9，支持在线检查更新、SHA-256 校验和回滚；下载代理支持两跳代理链 socks5h://前置 -> http://或socks5://第二跳，改善 GitHub 下载。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名。"
+          tag="v1.1.0"
+          title="CF Toolbox v1.1.0 · Windows 正式版"
+          notes="CF Toolbox v1.1.0 正式版：节点检测新增 0-100 可用性评分，状态列支持表头筛选，双击或点击查看详情可查看各 AI/影音平台分值与判定依据。统一桌面、开始菜单和任务栏图标与名称，安装时清理旧预览版与 v1.0 快捷方式。内置 Xray-core v26.11.9，支持在线检查更新、SHA-256 校验和回滚；下载代理支持两跳代理链。推荐下载 Setup-x64.exe；便携版可选 Windows-x64.zip。安装包未签名。"
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"
-            gh release edit "$tag" --title "$title" --notes "$notes" --prerelease --repo "$GH_REPO"
+            gh release edit "$tag" --title "$title" --notes "$notes" --latest --repo "$GH_REPO"
           else
-            gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$title" --notes "$notes" CF-Toolbox-* --repo "$GH_REPO"
+            gh release create "$tag" --target "$GITHUB_SHA" --latest --title "$title" --notes "$notes" CF-Toolbox-* --repo "$GH_REPO"
           fi

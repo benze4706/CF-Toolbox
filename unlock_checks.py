@@ -263,6 +263,63 @@ def summarize(statuses, selected):
     return f'可用 {ok} · 部分 {partial} · 不可用 {bad} · 未确认 {unknown}'
 
 
+def status_points(status):
+    status=str(status or '未测')
+    if status=='未测':return None
+    if status.startswith('可用（推断）'):return 80
+    if status.startswith('可用'):return 100
+    if status.startswith(('仅原创','仅部分')):return 60
+    if status.startswith('可达'):return 50
+    if status.startswith('未确认'):return 35
+    if status.startswith(('受限','不可用','失败')):return 0
+    return 0
+
+
+def status_reason(status):
+    status=str(status or '未测')
+    if status.startswith('可用（推断）'):return '按出口地区与服务公开支持列表推断'
+    if status.startswith('可用'):return '服务自身接口或边缘信号确认'
+    if status.startswith('仅原创'):return 'Netflix 自制内容可用，完整地区目录受限'
+    if status.startswith('仅部分'):return '仅部分内容可用'
+    if status.startswith('受限'):return '当前出口不在服务支持范围或被拒绝'
+    if status.startswith('不可用'):return '服务拒绝当前出口'
+    if status.startswith('可达'):return '目标可达，但地区与解锁状态未确认'
+    if status.startswith('未确认'):return '缺少可判定的服务信号'
+    if status.startswith('失败'):return '探测失败，可稍后复测'
+    return '本次未执行'
+
+
+def score_breakdown(statuses, selected):
+    selected=set(selected or ())
+    by_name=dict(zip(SERVICE_ORDER,statuses))
+    items=[]
+    for name in AI_SERVICES+VIDEO_SERVICES:
+        if name not in selected:continue
+        status=by_name.get(name,'未测')
+        points=status_points(status)
+        if points is None:continue
+        items.append(dict(name=name,category='AI' if name in AI_SERVICES else '影音',status=status,
+                          points=points,reason=status_reason(status)))
+    def average(category=None):
+        chosen=[item['points'] for item in items if category is None or item['category']==category]
+        return round(sum(chosen)/len(chosen)) if chosen else None
+    score=average()
+    if score is None:band='未评分'
+    elif score>=85:band='优秀'
+    elif score>=70:band='良好'
+    elif score>=50:band='一般'
+    elif score>0:band='较弱'
+    else:band='不可用'
+    expected=sum(1 for name in AI_SERVICES+VIDEO_SERVICES if name in selected)
+    return dict(score=score,band=band,ai=average('AI'),video=average('影音'),items=items,
+                measured=len(items),expected=expected)
+
+
+def score_label(statuses, selected):
+    result=score_breakdown(statuses,selected)
+    return '—' if result['score'] is None else f'{result["score"]} 分 · {result["band"]}'
+
+
 def detail(org, statuses, selected):
     selected = set(selected or ())
     lines = [f'出口组织：{org or "未知"}']

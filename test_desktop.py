@@ -109,9 +109,9 @@ class Preview(unittest.TestCase):
         self.assertTrue(all(uid.encode() not in f.read_bytes() for f in w.root.rglob('*') if f.is_file()))
 
     def test_download(self):
-        tag='v1.1.0'
+        tag='v1.2.0'
         stop=threading.Event()
-        name='CF-Toolbox-v1.1.0-Windows-x64.zip'
+        name='CF-Toolbox-v1.2.0-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'test').hexdigest()
         data=json.dumps(dict(tag_name=tag,assets=[dict(browser_download_url=url,digest=digest)])).encode()
@@ -180,25 +180,25 @@ class Preview(unittest.TestCase):
             wizard=install_preview.Installer()
             wizard.show()
             app.processEvents()
-            self.assertTrue(wizard.path.text().endswith('CF-Toolbox-Preview'))
+            self.assertTrue(wizard.path.text().endswith('CF-Toolbox'))
             wizard.close()
 
     def test_preview_update_channel(self):
         stop=threading.Event()
         releases=[
-            dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.1.0-alpha.7',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.1.0-alpha.8',prerelease=True,draft=False,body='new'),
-            dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
+            dict(tag_name='v1.1.0',prerelease=False,draft=False,body='stable'),
+            dict(tag_name='v1.2.0-alpha.1',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.2.0-alpha.2',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.2.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.1.0-alpha.8',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.2.0-alpha.2',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.1.0-alpha.8'
+        tag='v1.2.0-alpha.2'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -229,9 +229,10 @@ class Preview(unittest.TestCase):
         self.assertEqual(runs[0][5:7],(1,1))
         self.assertNotIn(uid.encode(),w.db.file.read_bytes())
         row=next(iter(w.node_rows.values()))
-        self.assertEqual(row[7],'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
+        self.assertEqual(row[7],'60 分 · 一般')
         self.assertIn('ChatGPT：可用 · US',row[8])
         self.assertIn('Netflix：仅原创 · US',row[8])
+        self.assertEqual(json.loads(row[9])[list(d.node_engine.SERVICES).index('ChatGPT')],'可用 · US')
         w.history_kind.setCurrentIndex(2)
         app.processEvents()
         self.assertEqual(len(w.timeline.items.rows),1)
@@ -248,8 +249,49 @@ class Preview(unittest.TestCase):
         self.assertEqual(len(w.node_rows),1)
         self.assertFalse(w.live)
         restored=next(iter(w.node_rows.values()))
-        self.assertEqual(restored[7],'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
+        self.assertEqual(restored[7],'60 分 · 一般')
         self.assertIn('不包含原始分享链接',w.detail.text())
+
+    def test_node_score_details_and_status_filter(self):
+        w=self.w
+        statuses=dict.fromkeys(d.unlock_checks.SERVICE_ORDER,'未测')
+        statuses.update({'ChatGPT':'可用 · US','Claude':'可用（推断）· US','Gemini':'受限 · CN','Netflix':'仅原创 · US'})
+        status_list=[statuses[name] for name in d.unlock_checks.SERVICE_ORDER]
+        selected=['ChatGPT','Claude','Gemini','Netflix']
+        score=d.unlock_checks.score_label(status_list,selected)
+        detail=d.unlock_checks.detail('Example Org',status_list,selected)
+        self.assertEqual(score,'60 分 · 一般')
+        breakdown=d.unlock_checks.score_breakdown(status_list,selected)
+        self.assertEqual((breakdown['score'],breakdown['band'],breakdown['ai'],breakdown['video']),(60,'一般',60,60))
+        w.node_rows={
+            '43.174.195.1:443':['43.174.195.1:443','NRT','594','104.28.157.42','JP',765,'成功',score,detail,json.dumps(status_list,ensure_ascii=False)],
+            '35.189.187.249:443':['35.189.187.249:443','TPE','602','—','—','—','排队中','—','',''],
+        }
+        w.refresh_nodes()
+        self.assertEqual(len(w.nodes_table.items.rows),2)
+        self.assertEqual(w.nodes_table.items.headers[6],'状态 ▾')
+        self.assertEqual(w.nodes_table.horizontalHeader().filter_column,6)
+        self.assertFalse(w.node_detail_button.isEnabled())
+        captured=[action.text() for action in w.build_status_menu().actions()]
+        self.assertIn('    成功',captured)
+        self.assertIn('✓ 全部',captured)
+        w.set_status_filter('成功')
+        self.assertEqual(len(w.nodes_table.items.rows),1)
+        self.assertEqual(w.nodes_table.items.headers[6],'状态（成功）')
+        w.timeline.clearSelection()
+        w.nodes_table.selectRow(0)
+        app.processEvents()
+        self.assertTrue(w.node_detail_button.isEnabled())
+        self.assertIn('评分 60 分 · 一般',w.detail.text())
+        row=w.nodes_table.chosen()[0]
+        dialog=d.NodeDetailDialog(w,row,selected)
+        self.assertEqual(dialog.breakdown['score'],60)
+        self.assertEqual(dialog.breakdown['band'],'一般')
+        self.assertEqual(len(dialog.table.items.rows),4)
+        self.assertIn('服务自身接口',str(dialog.table.items.rows))
+        with patch.object(d.NodeDetailDialog,'exec',return_value=d.QDialog.DialogCode.Accepted) as shown:
+            w.nodes_table.activate(None)
+            shown.assert_called_once()
 
     def test_theme_channel_and_config_recovery(self):
         w=self.w
@@ -358,6 +400,7 @@ class Preview(unittest.TestCase):
         self.assertLess(settings_button.y()-data_button.y(),80)
         self.assertFalse(w.cancel.isVisible())
         self.assertFalse(w.progress.isVisible())
+        self.assertEqual(w.channel.currentText(),'稳定版')
         self.assertFalse(w.open_history_button.isEnabled())
         self.assertEqual(w.timeline.empty_title,'还没有历史记录')
 

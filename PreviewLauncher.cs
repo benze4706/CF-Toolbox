@@ -2,9 +2,9 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows.Forms;
-[assembly:System.Reflection.AssemblyVersion("1.1.0.7")]
+[assembly:System.Reflection.AssemblyVersion("1.1.0.0")]
 [assembly:System.Reflection.AssemblyProduct("CF Toolbox")]
-[assembly:System.Reflection.AssemblyTitle("CF Toolbox 1.1 Preview")]
+[assembly:System.Reflection.AssemblyTitle("CF Toolbox")]
 class Launcher {
  [STAThread] static int Main(string[] args) {
   bool test=Array.IndexOf(args,"--self-test")>=0;

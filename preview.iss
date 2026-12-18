@@ -1,19 +1,19 @@
-﻿#define Version "1.1.0-alpha.7"
+﻿#define Version "1.1.0"
 #ifdef TestBuild
-#define Identifier "CF-Toolbox-Test-110a7"
+#define Identifier "CF-Toolbox-Test-110"
 #else
-#define Identifier "CF-Toolbox-Preview"
+#define Identifier "CF-Toolbox"
 #endif
 [Setup]
 AppId={#Identifier}
-AppName=CF Toolbox Preview
+AppName=CF Toolbox
 AppVersion={#Version}
-VersionInfoVersion=1.1.0.7
+VersionInfoVersion=1.1.0.0
 AppPublisher=benze4706
 AppPublisherURL=https://github.com/benze4706/CF-Toolbox
 AppUpdatesURL=https://github.com/benze4706/CF-Toolbox/releases
 DefaultDirName={localappdata}\Programs\{#Identifier}
-DefaultGroupName=CF Toolbox Preview
+DefaultGroupName=CF Toolbox
 PrivilegesRequired=lowest
 UsePreviousAppDir=yes
 DisableDirPage=no
@@ -31,7 +31,7 @@ OutputBaseFilename=CF-Toolbox-v{#Version}-Setup-x64
 #endif
 SetupIconFile=app.ico
 UninstallDisplayIcon={app}\CF-Toolbox.exe
-UninstallDisplayName=CF Toolbox Preview {#Version}
+UninstallDisplayName=CF Toolbox {#Version}
 UninstallFilesDir={app}\uninstall
 #ifdef NoRegistryTest
 CreateUninstallRegKey=no
@@ -49,7 +49,7 @@ DisableWelcomePage=no
 SetupAppTitle=安装
 SetupWindowTitle=安装 %1
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=版本 {#Version}  ·  Windows x64%n%n支持选择安装路径，升级时保留历史记录。请先关闭正在运行的 CF Toolbox。%n%n本版本为预览版，仅为当前用户安装。
+WelcomeLabel2=版本 {#Version}  ·  Windows x64 正式版%n%n支持选择安装路径，保留历史记录，并统一桌面与开始菜单快捷方式。请先关闭正在运行的 CF Toolbox。%n%n仅为当前用户安装，内置 Xray 内核。
 ClickNext=单击“下一步”继续。
 ButtonBack=上一步(&B)
 ButtonNext=下一步(&N)
@@ -92,6 +92,11 @@ UninstalledMost=已卸载 %1。部分文件仍在使用，请关闭程序后检�
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"
 Name: "starticon"; Description: "添加到开始菜单"
+[InstallDelete]
+Type: files; Name: "{userdesktop}\CF Toolbox 预览版.lnk"
+Type: files; Name: "{userdesktop}\CF Toolbox Preview.lnk"
+Type: files; Name: "{userdesktop}\CF Toolbox v1.0.lnk"
+Type: filesandordirs; Name: "{userprograms}\CF Toolbox Preview"
 [Files]
 Source: "dist\payload.txt"; Flags: dontcopy
 Source: "dist\staging\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "Data\*,portable.flag,package.json,Install-CF.bat,install_preview.py"
@@ -99,9 +104,9 @@ Source: "dist\staging\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Source: "{src}\missing-for-test.bin"; DestDir: "{app}"; Flags: external ignoreversion; ExternalSize: 1; Check: TestFailure
 #endif
 [Icons]
-Name: "{userdesktop}\CF Toolbox 预览版"; Filename: "{app}\CF-Toolbox.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-Name: "{group}\CF Toolbox 预览版"; Filename: "{app}\CF-Toolbox.exe"; WorkingDir: "{app}"; Tasks: starticon
-Name: "{group}\卸载 CF Toolbox 预览版"; Filename: "{uninstallexe}"; Tasks: starticon
+Name: "{userdesktop}\CF Toolbox"; Filename: "{app}\CF-Toolbox.exe"; IconFilename: "{app}\CF-Toolbox.exe"; IconIndex: 0; WorkingDir: "{app}"; Comment: "CF Toolbox"; Tasks: desktopicon
+Name: "{group}\CF Toolbox"; Filename: "{app}\CF-Toolbox.exe"; IconFilename: "{app}\CF-Toolbox.exe"; IconIndex: 0; WorkingDir: "{app}"; Comment: "CF Toolbox"; Tasks: starticon
+Name: "{group}\卸载 CF Toolbox"; Filename: "{uninstallexe}"; IconFilename: "{app}\CF-Toolbox.exe"; IconIndex: 0; Tasks: starticon
 [Run]
 Filename: "{app}\CF-Toolbox.exe"; Description: "启动 CF Toolbox"; Flags: nowait postinstall skipifsilent
 [UninstallDelete]

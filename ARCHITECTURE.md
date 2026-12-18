@@ -1,3 +1,7 @@
+# v1.1.0
+
+unlock_checks 新增评分层：按平台状态映射固定分值并计算综合、AI、影音平均分和等级；桌面节点表显示评分并保存结构化状态快照。FilterHeader 拦截状态列点击并弹出筛选菜单，不影响其他列表头排序；NodeDetailDialog 展示逐平台状态、分值与依据。正式版 Inno 安装器使用独立 `CF-Toolbox` AppId，统一「CF Toolbox」快捷方式和新版图标，并清理已知旧预览版/v1.0 快捷方式。
+
 # v1.1.0-alpha.7
 
 unlock_checks.py 通过 node_engine.browse/follow 的 SOCKS 通道访问服务接口，按平台执行 API、边缘 trace、重定向或地区列表判断；node_engine.SERVICES 保持原有顺序以兼容 v1.0 节点界面。desktop 默认检测全部 5 个 AI 与 5 个影音平台并显示概况/详情。build_preview.py 接受经 SHA-256 固定的 Xray Windows 发布包并布置到 `bin/xray/`；core_setup 负责版本查询、最新发行检查、哈希校验、更新与元数据回滚。downloads.proxy_config 用 curl preproxy + proxy 串联两跳下载代理。

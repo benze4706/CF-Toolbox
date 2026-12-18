@@ -58,11 +58,18 @@ def install(source, dest, progress):
 
 def shortcut(dest):
     script="""$ErrorActionPreference='Stop'
-$path=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'CF Toolbox Preview.lnk'
-if(Test-Path -LiteralPath $path){throw 'Shortcut exists'}
+$desktop=[Environment]::GetFolderPath('DesktopDirectory')
+foreach($old in 'CF Toolbox Preview.lnk','CF Toolbox 预览版.lnk','CF Toolbox v1.0.lnk'){
+  $legacy=Join-Path $desktop $old
+  if(Test-Path -LiteralPath $legacy){Remove-Item -LiteralPath $legacy -Force}
+}
+$path=Join-Path $desktop 'CF Toolbox.lnk'
+$target=Join-Path $env:CF_PREVIEW_FOLDER 'CF-Toolbox.exe'
 $link=(New-Object -ComObject WScript.Shell).CreateShortcut($path)
 $link.WorkingDirectory=$env:CF_PREVIEW_FOLDER
-$link.TargetPath=Join-Path $env:CF_PREVIEW_FOLDER 'Start-CF.bat'
+$link.TargetPath=$target
+$link.IconLocation="$target,0"
+$link.Description='CF Toolbox'
 $link.Save()"""
     shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     subprocess.run([str(shell),'-NoProfile','-NonInteractive','-Command',script],check=True,
@@ -71,15 +78,15 @@ $link.Save()"""
 class Installer(QWizard):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('安装 CF Toolbox · v1.1 预览版')
+        self.setWindowTitle('安装 CF Toolbox · v1.1')
         self.setWizardStyle(QWizard.ModernStyle)
         self.resize(625,345)
         page=QWizardPage()
         page.setTitle('选择安装位置')
-        page.setSubTitle('仅为当前用户安装，自动创建新目录。不会覆盖 v1.0。')
+        page.setSubTitle('仅为当前用户安装，自动创建新目录，并统一桌面快捷方式。')
         box=QVBoxLayout(page)
         line=QHBoxLayout()
-        self.path=QLineEdit(str(Path(os.environ['LOCALAPPDATA'])/'Programs'/'CF-Toolbox-Preview'))
+        self.path=QLineEdit(str(Path(os.environ['LOCALAPPDATA'])/'Programs'/'CF-Toolbox'))
         line.addWidget(self.path)
         browse=QPushButton('浏览…')
         browse.clicked.connect(self.choose)
@@ -98,7 +105,7 @@ class Installer(QWizard):
 
     def choose(self):
         path=QFileDialog.getExistingDirectory(self,'选择安装位置')
-        if path:self.path.setText(str(Path(path)/'CF-Toolbox-Preview'))
+        if path:self.path.setText(str(Path(path)/'CF-Toolbox'))
 
     def progress(self,n,total):
         self.status.setText(f'正在复制并校验文件  {n}/{total}')
@@ -117,7 +124,7 @@ class Installer(QWizard):
         if self.link.isChecked():
             try:shortcut(dest)
             except (OSError,subprocess.SubprocessError):
-                note='\n快捷方式已存在或创建失败。'
+                note='\n旧快捷方式清理或新快捷方式创建失败。'
         QMessageBox.information(self,'安装完成',f'请运行 {dest / "Start-CF.bat"}'+note)
         super().accept()
 

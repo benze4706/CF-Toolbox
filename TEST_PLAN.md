@@ -1,3 +1,11 @@
+# v1.1.0
+
+Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，31 项全部通过。新增覆盖：评分映射（可用 100、推断 80、仅原创 60、受限 0）、综合/AI/影音评分与等级、旧历史字段兼容、状态表头筛选菜单、按状态过滤、详情按钮启用状态、`NodeDetailDialog` 逐平台分值与判定依据、双击行打开详情，以及评分列在节点表中的显示。
+
+旧版离线回归同步通过：`test_formats.py` 30 项、`test_history.py` 13 项、`test_resume.py` 19 项、`test_center.py` 32 项、`regression.py` 52 项。所有 AI/影音平台的自动化测试均使用模拟 HTTP 响应；正式版 Windows 工作流还验证静默安装、注册表版本、桌面/开始菜单快捷方式目标、旧快捷方式清理、随包 Xray 启动器自检、卸载和发布。
+
+正式版包 `CF-Toolbox-v1.1.0-Windows-x64.zip` 已在本机用固定 runtime、Qt 轮子与 Xray 发行包构建成功（45,343,742 字节，SHA-256 `88bbc29e1dabf550b550e9343dd0c79509432137c1ce5ac40a79b14a77e2b274`）；打包运行库执行 31 项测试全部通过，`desktop.py --self-test` 退出码 0，启动器文件版本 1.1.0.0，内置内核识别为 v26.11.9。
+
 # v1.1.0-alpha.7
 
 Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，30 项全部通过。新增覆盖：SVG/PNG/ICO 图标与窗口图标；ChatGPT/Claude/Gemini/Netflix/Disney+/YouTube 的模拟响应判断；分组解锁概况与详情；node_engine 通过模拟 browse 输出逐平台结果；Xray 更新检查与 UI 提示；代理链合法/非法格式和 curl preproxy/proxy 配置生成。
