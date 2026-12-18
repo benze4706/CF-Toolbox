@@ -42,7 +42,7 @@ jobs:
         run: python -m unittest -v test_desktop
       - name: Compile installer
         run: |
-          & "$($env:ProgramFiles(x86))\Inno Setup 6\ISCC.exe" /Q preview.iss
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
           if ($LASTEXITCODE) { exit 1 }
       - name: Verify installer and shortcuts
         run: |
