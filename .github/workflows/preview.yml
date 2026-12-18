@@ -1,0 +1,68 @@
+name: Build Windows preview
+on:
+  push:
+    branches: ['development/v1.1']
+    paths: ['.github/workflows/preview.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare pinned runtime and Qt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v1.0 -p 'CF-Toolbox-v1.0-Windows-x64.zip' -O old.zip
+          if ($LASTEXITCODE) { exit 1 }
+          python -c "import zipfile,hashlib; z=zipfile.ZipFile('old.zip'); files=[n for n in z.namelist() if '/runtime/' in n and not n.endswith('/')]; assert hashlib.sha256(''.join(sorted(hashlib.sha256(z.read(n)).hexdigest()+'  '+n.split('/',2)[2]+'\n' for n in files)).encode()).hexdigest()=='3bbe8ba2081ad42448f78ae13e325ea93f80e9ad03a57c6662348b2d6c5dc1f5'; z.extractall('old',files)"
+          if ($LASTEXITCODE) { exit 1 }
+          python -m pip download --only-binary=:all: --no-deps -d wheels PySide6-Essentials==6.8.3 shiboken6==6.8.3
+      - name: Build and test
+        run: |
+          $runtime = (Get-ChildItem old -Directory -Recurse -Filter runtime | Select-Object -First 1).FullName
+          python build_preview.py "$runtime" wheels
+          if ($LASTEXITCODE) { exit 1 }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q preview.iss
+          if ($LASTEXITCODE) { exit 1 }
+          $target = Join-Path $env:RUNNER_TEMP '试装 预览'
+          $setup = (Resolve-Path dist/*-Setup-x64.exe).Path
+          function RunChecked($file,$options) {
+            $proc = Start-Process -FilePath $file -ArgumentList $options -PassThru -Wait
+            if ($proc.ExitCode -ne 0) { throw "Failed $file" }
+          }
+          RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
+          $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox-Preview_is1'
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.2') { throw 'Registration failed' }
+          RunChecked "$target\CF-Toolbox.exe" '--self-test'
+          RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.2/ -o dist/CF-Toolbox-v1.1.0-alpha.2-Source.zip HEAD
+          if ($LASTEXITCODE) { exit 1 }
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.2-SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: preview
+          path: dist/CF-Toolbox-v1.1.0-alpha.2-*
+  publish:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: preview
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum --check *-SHA256.txt
+          gh release create v1.1.0-alpha.2 --target "$GITHUB_SHA" --prerelease --title "CF Toolbox v1.1.0-alpha.2 · Windows 预览版" --notes "新增自选安装目录、系统卸载入口、检查更新和按网络保存的测速历史。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。检查更新仅跟踪稳定版。" CF-Toolbox-*
