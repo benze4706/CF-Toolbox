@@ -9,14 +9,14 @@ import uuid
 from pathlib import Path
 from string import Template
 from PySide6.QtCore import Qt, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QPainter, QColor, QPen, QFont
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QPainter, QColor, QPen, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
     QPushButton,QTableView,QAbstractItemView,QHeaderView,QLineEdit,QComboBox,
     QSpinBox,QFileDialog,QMessageBox,QStackedWidget,QPlainTextEdit,QProgressBar,
     QButtonGroup,QMenu,QDialog,QSizePolicy
 )
-import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions
+import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions, unlock_checks
 import settings as cfg
 import workbench as wb
 from tasks import launch
@@ -26,6 +26,12 @@ AREAS = {'全球':'全球','亚洲':'亚洲','新加坡':'sg','香港':'hk','日
 CITIES = json.loads((wb.BASE/'colo-cities.json').read_text('utf8'))
 ASSETS = Path(__file__).resolve().parent/'assets'
 IP_COLS = ['IP 与端口','实测入口','城市','HTTPS ms']
+SERVICE_MODES={
+    '全部服务':list(node_engine.SERVICES),
+    'AI 服务':list(node_engine.AI_SERVICES),
+    '影音服务':list(node_engine.VIDEO_SERVICES),
+    '仅出口':[],
+}
 PALETTES={
     False:dict(base='#f4f7fb',text='#193047',rail='#122c43',brand='#ffffff',muted='#688094',accent='#00796c',
         card='#ffffff',border='#dbe5ee',input='#ffffff',input_border='#cedbe7',hover='#e9f3fa',
@@ -408,6 +414,10 @@ def iprows(records):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
+        icon=QIcon(str(ASSETS/'app-icon.png'))
+        if not icon.isNull():
+            self.setWindowIcon(icon)
+            QApplication.setWindowIcon(icon)
         self.root,self.portable=wb.init_data()
         self.db=wb.Archive(self.root)
         self.options,option_notes=cfg.load_safe(cfg.PREFS,cfg.DEFAULT)
@@ -573,7 +583,8 @@ class Window(QMainWindow):
 
     def nodes(self,box):
         self.node_mode=combo(['主表入口 + 模板','独立节点'])
-        self.service=combo(['仅出口','AI 服务','影音服务','全部服务'])
+        self.service=combo(SERVICE_MODES)
+        self.service.setToolTip('默认检测出口及全部 AI、影音平台；也可只选 AI、影音或仅出口。')
         row(box,self.node_mode,button('刷新入口',self.preview),self.service,None,button('导入节点文件',self.node_file),button('开始检测',self.run_nodes,'primary'))
         self.input=QPlainTextEdit()
         self.input.setPlaceholderText('粘贴一条 VLESS / VMess / Trojan 模板，或选择独立节点后每行粘贴一条链接')
@@ -586,12 +597,18 @@ class Window(QMainWindow):
         self.exit_filter.textChanged.connect(self.refresh_nodes)
         row(box,self.exit_filter,None,button('命名规则…',self.node_naming),
             button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
-        self.nodes_table=Grid(['节点 / 入口','COLO','HTTPS ms','出口 IP','地区','查询 ms','状态'])
+        self.nodes_table=Grid(['节点 / 入口','入口 COLO','入口 HTTPS','出口 IP','出口地区','出口查询','状态','解锁概况'])
+        header=self.nodes_table.horizontalHeader()
+        header.setSectionResizeMode(0,QHeaderView.Stretch)
+        for column in range(1,7):header.setSectionResizeMode(column,QHeaderView.ResizeToContents)
+        header.setSectionResizeMode(7,QHeaderView.Stretch)
+        header.setMinimumSectionSize(58)
+        self.nodes_table.setToolTip('选择一行查看 ｜ 可用：服务自身或边缘确认；可达（推断）：按出口地区推断，仍需实际登录验证。')
         self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         box.addWidget(self.nodes_table,1)
-        self.detail=label('选择记录查看服务响应。网络可达不代表服务已解锁。','muted')
+        self.detail=label('选中一行查看出口组织及各 AI / 影音平台状态。可用/受限为服务信号；可达（推断）仍需实际登录验证。','muted')
         self.detail.setWordWrap(True)
-        self.detail.setMaximumHeight(90)
+        self.detail.setMaximumHeight(170)
         box.addWidget(self.detail)
         self.nodes_table.selectionModel().selectionChanged.connect(self.details)
 
@@ -633,11 +650,19 @@ class Window(QMainWindow):
         panel.addWidget(label('网络与内核','section'))
         self.proxy=QLineEdit(self.options['proxy'])
         self.core=QLineEdit(self.options.get('core') or core_setup.find_core())
-        self.proxy.setPlaceholderText('system / direct / http://127.0.0.1:端口 / socks5://127.0.0.1:端口')
+        self.proxy.setPlaceholderText('system / direct / http://127.0.0.1:7890 / socks5h://127.0.0.1:1080')
+        self.proxy.setToolTip('可填写代理链：socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890。第一跳须为 SOCKS5，凭据请交给你自己的本地代理管理。')
         row(panel,label('下载代理'),self.proxy)
+        chain_hint=label('下载代理支持两跳链：socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890，仅用于下载和内核更新。','muted')
+        chain_hint.setWordWrap(True)
+        panel.addWidget(chain_hint)
         row(panel,label('Xray 路径'),self.core,button('浏览',self.choose_core))
-        row(panel,label('内核由用户自行选择；下载会校验 GitHub 发行摘要','muted'),None,
-            button('下载 Xray',self.install_core),button('回滚内核',self.rollback_core))
+        self.core_info=label('','muted')
+        panel.addWidget(self.core_info)
+        row(panel,label('更新会校验 GitHub 发行摘要，并自动保留上一版本用于回滚','muted'),None,
+            button('检查内核更新',self.core_update_check),button('回滚内核',self.rollback_core))
+        self.core.editingFinished.connect(self.refresh_core_info)
+        self.refresh_core_info()
         row(panel,label('测速始终本地直连，服务请求经被测节点发出。','muted'),None,button('保存设置',self.save,'primary'))
         panel=card(box)
         panel.addWidget(label('软件与数据','section'))
@@ -857,7 +882,11 @@ class Window(QMainWindow):
         self.live_names.clear()
         self.node_rows={}
         for raw in data['rows']:
-            row=list(raw[:8])+['']*(8-len(raw))
+            old_message=raw[7] if len(raw)==8 else ''
+            row=list(raw[:9])+['']*(9-len(raw[:9]))
+            if len(raw)==8:
+                row[8]=old_message
+                row[7]='—'
             if row[0]:
                 self.node_rows[row[0]]=row
         self.exit_filter.clear()
@@ -882,7 +911,9 @@ class Window(QMainWindow):
 
     def choose_core(self):
         path=QFileDialog.getOpenFileName(self,'选择可信 Xray 内核','','Xray (xray.exe xray)')[0]
-        if path:self.core.setText(path)
+        if path:
+            self.core.setText(path)
+            self.refresh_core_info()
 
     def export(self):
         rows=self.results.chosen() or self.results.items.rows
@@ -940,6 +971,42 @@ class Window(QMainWindow):
         if self.worker:return self.say('当前任务进行中，请稍后回滚内核')
         self.request('回滚内核',core_setup.rollback)
 
+    def refresh_core_info(self):
+        if not hasattr(self,'core_info'):return
+        path=self.core.text().strip() or core_setup.find_core()
+        version=core_setup.version(path)
+        if version:
+            try:
+                bundled=Path(path).resolve().parent==(core_setup.ROOT/'bin'/'xray').resolve()
+            except OSError:
+                bundled=False
+            self.core_info.setText(f'当前内核：Xray {version}（'+('随包内核' if bundled else '外部内核')+'）')
+        elif path:
+            self.core_info.setText('当前内核：路径无效或无法读取版本')
+        else:
+            self.core_info.setText('当前内核：未找到，请点击「检查内核更新」下载')
+
+    def core_update_check(self):
+        if self.worker:return self.say('当前任务进行中，请稍后检查内核更新')
+        if self.save(True):
+            proxy=self.options['proxy']
+            exe=self.core.text().strip() or core_setup.find_core()
+            self.request('检查内核更新',lambda:core_setup.check_update(proxy,self.stop,exe))
+
+    def core_update_ready(self,result):
+        self.refresh_core_info()
+        if not result.get('newer'):
+            self.say(f'Xray 已是最新：{result.get("current") or "未知版本"}')
+            return
+        current=result.get('current') or '未安装'
+        dialog=QMessageBox(self)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setWindowTitle('发现 Xray 内核更新')
+        dialog.setText(f'发现 Xray {result.get("tag","")}（当前 {current}）。\n\n是否通过当前下载代理下载并更新？更新前会保留上一版本。')
+        dialog.setStandardButtons(QMessageBox.Yes|QMessageBox.No)
+        if dialog.exec()==QMessageBox.Yes:
+            self.install_core()
+
     def update_ready(self,result):
         tag,newer,body=result
         if not newer:
@@ -969,7 +1036,7 @@ class Window(QMainWindow):
         self.node_mode.blockSignals(False)
         self.live.clear()
         self.live_names.clear()
-        self.node_rows={a:[a,c,ms,'—','—','—','待检测',''] for a,c,_,ms in
+        self.node_rows={a:[a,c,ms,'—','—','—','待检测','—',''] for a,c,_,ms in
                        (self.results.chosen() or self.results.items.rows)}
         self.exit_filter.clear()
         self.refresh_nodes()
@@ -978,7 +1045,7 @@ class Window(QMainWindow):
 
     def refresh_nodes(self):
         query=self.exit_filter.text().strip().lower()
-        rows=[r for r in self.node_rows.values() if query in str(r[:7]).lower()]
+        rows=[r for r in self.node_rows.values() if query in str(r[:8]).lower()]
         if self.node_rows and not rows:
             self.nodes_table.set_empty('没有匹配的节点','调整筛选关键词后重试。')
         elif not self.node_rows:
@@ -987,7 +1054,8 @@ class Window(QMainWindow):
 
     def details(self):
         selected=self.nodes_table.chosen()
-        self.detail.setText(selected[0][7] if selected else '选择记录查看服务响应。网络可达不代表服务已解锁。')
+        self.detail.setText(selected[0][8] if selected and len(selected[0])>8 and selected[0][8]
+            else '选中一行查看出口组织及各 AI / 影音平台状态。可用/受限为服务信号；可达（推断）仍需实际登录验证。')
 
     def node_file(self):
         if self.worker:return
@@ -1039,14 +1107,13 @@ class Window(QMainWindow):
             self.live_names.clear()
         for key,_ in items:
             r=self.node_rows.get(key,[key,'—','—'])
-            self.node_rows[key]=r[:3]+['—','—','—','排队中','']
+            self.node_rows[key]=r[:3]+['—','—','—','排队中','—','']
         self.live.update(originals)
         self.live_names.update(base_names)
         self.exit_filter.clear()
         self.refresh_nodes()
-        names=list(node_engine.SERVICES)
-        services=set([[],names[1:6],names[6:],names][self.service.currentIndex()])
-        self.node_services=[name for name in names if name in services]
+        self.node_services=list(SERVICE_MODES[self.service.currentText()])
+        services=set(self.node_services)
         self.node_run_id=uuid.uuid4().hex
         class Events:
             def put(_,event):
@@ -1124,8 +1191,9 @@ class Window(QMainWindow):
                     for a in data:self.node_rows[a][6]='检测中'
                 elif event=='row':
                     a,ip,cc,org,ms,err,*services=data
-                    msg=err or '   '.join([org]+[f'{n} {s}' for n,s in zip(node_engine.SERVICES,services) if s!='未测'])
-                    self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',msg]
+                    summary='未检测' if err else unlock_checks.summarize(services,self.node_services)
+                    msg=err or unlock_checks.detail(org,services,self.node_services)
+                    self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',summary,msg]
                 elif event=='error':self.say(data)
                 dirty=True
             elif k=='finish':
@@ -1163,9 +1231,15 @@ class Window(QMainWindow):
                     QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
                 elif kind=='打开历史':
                     self.open_history(*result)
+                elif kind=='检查内核更新':self.core_update_ready(result)
                 elif kind in ('安装内核','回滚内核'):
                     self.core.setText(str(result))
-                    if self.save(True):self.say('Xray 内核已就绪')
+                    if self.save(True):
+                        self.refresh_core_info()
+                        if kind=='安装内核':
+                            version=core_setup.version(result)
+                            self.say('Xray 已更新：'+version if version else 'Xray 内核已就绪')
+                        else:self.say('Xray 内核已回滚')
                 elif kind in ('迁移','备份'):
                     self.reload()
                     self.say(result)

@@ -187,18 +187,18 @@ class Preview(unittest.TestCase):
         stop=threading.Event()
         releases=[
             dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.1.0-alpha.6',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.1.0-alpha.7',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.1.0-alpha.7',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.1.0-alpha.8',prerelease=True,draft=False,body='new'),
             dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.1.0-alpha.7',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.1.0-alpha.8',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.1.0-alpha.7'
+        tag='v1.1.0-alpha.8'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -215,9 +215,11 @@ class Preview(unittest.TestCase):
         uid=str(uuid.uuid4())
         w.input.setPlainText(f'vless://{uid}@example.org:443?security=tls&type=ws')
         def fake_run(items,exe,services,stop,events):
+            statuses=dict.fromkeys(d.node_engine.SERVICES,'未测')
+            statuses.update({'ChatGPT':'可用 · US','Claude':'受限 · CN','Gemini':'可用（推断）· US','Netflix':'仅原创 · US'})
             for label,_ in items:
                 events.put(('running',[label]))
-                events.put(('row',[label,'1.1.1.1','HKG','Example Org',77,'']+['未测']*len(d.node_engine.SERVICES)))
+                events.put(('row',[label,'1.1.1.1','HKG','Example Org',77,'']+[statuses[name] for name in d.node_engine.SERVICES]))
             events.put(('done',None))
         with patch('node_engine.run',side_effect=fake_run):
             w.run_nodes()
@@ -226,6 +228,10 @@ class Preview(unittest.TestCase):
         self.assertEqual(len(runs),1)
         self.assertEqual(runs[0][5:7],(1,1))
         self.assertNotIn(uid.encode(),w.db.file.read_bytes())
+        row=next(iter(w.node_rows.values()))
+        self.assertEqual(row[7],'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
+        self.assertIn('ChatGPT：可用 · US',row[8])
+        self.assertIn('Netflix：仅原创 · US',row[8])
         w.history_kind.setCurrentIndex(2)
         app.processEvents()
         self.assertEqual(len(w.timeline.items.rows),1)
@@ -241,6 +247,8 @@ class Preview(unittest.TestCase):
         self.assertEqual(w.stack.currentIndex(),2)
         self.assertEqual(len(w.node_rows),1)
         self.assertFalse(w.live)
+        restored=next(iter(w.node_rows.values()))
+        self.assertEqual(restored[7],'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
         self.assertIn('不包含原始分享链接',w.detail.text())
 
     def test_theme_channel_and_config_recovery(self):
@@ -287,6 +295,40 @@ class Preview(unittest.TestCase):
             core_setup.rollback()
         self.assertEqual((dest/'xray.exe').read_bytes(),b'previous')
         self.assertEqual((dest/'xray.previous.exe').read_bytes(),b'current')
+
+    def test_proxy_chain_download(self):
+        chain=d.downloads.validate('socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890')
+        self.assertEqual(chain,'socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890')
+        config=d.downloads.proxy_config('https://github.com/XTLS/Xray-core/releases/download/v1/x.zip',chain)
+        self.assertIn('preproxy = "socks5h://127.0.0.1:1081"',config)
+        self.assertIn('proxy = "http://127.0.0.1:7890"',config)
+        with self.assertRaises(ValueError):
+            d.downloads.validate('http://127.0.0.1:7890 -> socks5h://127.0.0.1:1081')
+        with self.assertRaises(ValueError):
+            d.downloads.validate('socks5h://u:p@127.0.0.1:1081 -> http://127.0.0.1:7890')
+        self.assertEqual(d.downloads.validate('system'),'system')
+
+    def test_core_update_check_and_ui(self):
+        stop=threading.Event()
+        digest='sha256:'+'a'*64
+        release=dict(tag_name='v26.11.10',body='notes',assets=[
+            dict(name='Xray-windows-64.zip',digest=digest,size=123)])
+        with patch.object(core_setup,'download',return_value=json.dumps(release).encode()), \
+             patch.object(core_setup,'version',return_value='v26.11.9'):
+            result=core_setup.check_update('system',stop)
+        self.assertEqual((result['tag'],result['current'],result['newer']),( 'v26.11.10','v26.11.9',True))
+        w=self.w
+        info=dict(tag='v26.11.9',current='v26.11.9',newer=False)
+        with patch.object(d.core_setup,'check_update',return_value=info), \
+             patch.object(d.core_setup,'version',return_value='v26.11.9'):
+            w.core_update_check()
+            self.wait()
+            self.assertIn('已是最新',w.status.text())
+            self.assertIn('v26.11.9',w.core_info.text())
+            with patch.object(d.QMessageBox,'exec',return_value=d.QMessageBox.Yes), \
+                 patch.object(w,'install_core') as install:
+                w.core_update_ready(dict(tag='v26.11.10',current='v26.11.9',newer=True))
+                install.assert_called_once_with()
 
     def test_cleanup_removes_preview_updates(self):
         root=self.p/'cleanup'
@@ -362,6 +404,13 @@ class Preview(unittest.TestCase):
         for name in ('chevron-down-light.png','chevron-up-light.png',
                      'chevron-down-dark.png','chevron-up-dark.png'):
             self.assertTrue((assets/name).is_file(),name)
+        self.assertTrue((assets/'app-icon.svg').is_file())
+        self.assertTrue((assets/'app-icon.png').is_file())
+        root=Path(d.__file__).resolve().parent
+        self.assertTrue((root/'app.ico').is_file())
+        self.assertTrue((root/'licenses'/'Xray-MPL-2.0').is_file())
+        self.assertTrue((root/'licenses'/'MIT-unlock-check').is_file())
+        self.assertFalse(w.windowIcon().isNull())
         self.assertIn('chevron-down-light.png',w.styleSheet())
         self.assertIn('chevron-up-light.png',w.styleSheet())
         self.assertIn('QSpinBox::up-arrow',w.styleSheet())
@@ -375,6 +424,64 @@ class Preview(unittest.TestCase):
         w.theme.setCurrentIndex(1)
         self.assertTrue(w.save(True))
         self.assertIn('chevron-down-dark.png',w.styleSheet())
+
+    def test_unlock_checks(self):
+        u=d.unlock_checks
+        self.assertEqual(u.SERVICE_ORDER,tuple(d.node_engine.SERVICES))
+        self.assertEqual(u.parse_trace('ip=1.2.3.4\nloc=US\ncolo=LAX\n')['loc'],'US')
+        def fetch_map(mapping):
+            def fetch(url,*args,**kwargs):
+                for key,value in mapping.items():
+                    if key in url:return value
+                raise OSError('unexpected '+url)
+            return fetch
+        chatgpt=fetch_map({'api.openai.com':(200,{},'{"error":{"code":"unsupported_country"}}'),
+                           'cdn-cgi/trace':(200,{},'loc=US\n')})
+        self.assertEqual(u.CHECKERS['ChatGPT'](chatgpt,None,'US'),'受限 · US')
+        chatgpt=fetch_map({'api.openai.com':(200,{},'{}'),'cdn-cgi/trace':(200,{},'loc=US\n')})
+        self.assertEqual(u.CHECKERS['ChatGPT'](chatgpt,None,'US'),'可用 · US')
+        self.assertEqual(u.CHECKERS['Claude'](fetch_map({'trace':(200,{},'loc=CN\n')}),None,'CN'),'受限 · CN')
+        self.assertEqual(u.CHECKERS['Claude'](fetch_map({'trace':(200,{},'loc=US\n')}),None,'US'),'可用 · US')
+        self.assertEqual(u.CHECKERS['Gemini'](fetch_map({'generate_204':(204,{},'')}),None,'HK'),'可用（推断）· HK')
+        self.assertEqual(u.CHECKERS['Gemini'](fetch_map({'generate_204':(204,{},'')}),None,'CN'),'受限 · CN')
+        self.assertEqual(u.CHECKERS['YouTube'](fetch_map({'robots.txt':(200,{},'')}),None,'CN'),'受限 · CN')
+        self.assertEqual(u.CHECKERS['YouTube'](fetch_map({'robots.txt':(200,{},'')}),None,'US'),'可用（推断）· US')
+        def netflix_follow(second_status):
+            def follow(url,limit=5,max_body=131072,headers=None):
+                status=200 if '81280792' in url else second_status
+                body='{"requestCountry":{"id":"US"}}' if status==200 else 'Not Available'
+                return status,{},body,0,url
+            return follow
+        self.assertEqual(u.CHECKERS['Netflix'](None,netflix_follow(200),'US'),'可用 · US')
+        self.assertEqual(u.CHECKERS['Netflix'](None,netflix_follow(404),'US'),'仅原创 · US')
+        bad_follow=lambda url,limit=5,max_body=131072,headers=None:(404,{},'Not Available',0,url)
+        self.assertEqual(u.CHECKERS['Netflix'](None,bad_follow,'US'),'不可用 · US')
+        disney_bad=lambda url,limit=5,max_body=100000,headers=None:(200,{},'<html>',0,'https://www.disneyplus.com/unavailable')
+        disney_ok=lambda url,limit=5,max_body=100000,headers=None:(200,{},'<html>',0,'https://www.disneyplus.com/')
+        self.assertEqual(u.CHECKERS['Disney+'](None,disney_bad,'US'),'不可用 · 地区限制')
+        self.assertEqual(u.CHECKERS['Disney+'](None,disney_ok,'US'),'可用 · 地区未明')
+        statuses=['未测']*len(u.SERVICE_ORDER)
+        by_name=dict.fromkeys(u.SERVICE_ORDER,'未测')
+        by_name.update({'ChatGPT':'可用 · US','Claude':'受限 · CN','Gemini':'可用（推断）· US','Netflix':'仅原创 · US'})
+        statuses=[by_name[name] for name in u.SERVICE_ORDER]
+        selected={'ChatGPT','Claude','Gemini','Netflix'}
+        self.assertEqual(u.summarize(statuses,selected),'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
+        detail=u.detail('Example Org',statuses,selected)
+        self.assertIn('ChatGPT：可用 · US',detail)
+        self.assertIn('Netflix：仅原创 · US',detail)
+
+    def test_node_engine_uses_unlock_checks(self):
+        stop=threading.Event()
+        with patch.object(d.node_engine,'request',return_value=(200,'','{"ip":"1.1.1.1","country":"US","org":"Example Org"}')), \
+             patch.object(d.node_engine,'browse',return_value=(200,{},'loc=US\n')):
+            row=d.node_engine.check(('demo',(123,b'auth')),{'Claude'},stop)
+        self.assertEqual(row[0],'demo')
+        self.assertEqual(row[3],'Example Org')
+        self.assertEqual(len(row),6+len(d.node_engine.SERVICES))
+        by_name=dict(zip(d.node_engine.SERVICES,row[6:]))
+        self.assertEqual(by_name['Claude'],'可用 · US')
+        self.assertEqual(by_name['ChatGPT'],'未测')
+        self.assertEqual(by_name['Netflix'],'未测')
 
     def test_speed_settings_and_custom_measure(self):
         w=self.w

@@ -1,9 +1,17 @@
 import ipaddress, socket, ssl, http.client, json, time, subprocess, re, secrets
 from contextlib import ExitStack, contextmanager
-from urllib.parse import urlsplit, parse_qs, unquote
+from urllib.parse import urlsplit, urljoin
 from tasks import bounded, guard
+import unlock_checks
 
-SERVICES={'Google':'https://www.google.com/search?q=weather','ChatGPT':'https://chatgpt.com/','Claude':'https://claude.ai/','Gemini':'https://gemini.google.com/','Copilot':'https://copilot.microsoft.com/','Grok':'https://grok.com/','Netflix':'https://www.netflix.com/','Disney+':'https://www.disneyplus.com/','YouTube':'https://www.youtube.com/premium','TikTok':'https://www.tiktok.com/','Spotify':'https://open.spotify.com/'}
+SERVICE_URLS={'Google':'https://www.google.com/','ChatGPT':'https://chatgpt.com/','Claude':'https://claude.ai/',
+              'Gemini':'https://gemini.google.com/','Copilot':'https://copilot.microsoft.com/','Grok':'https://grok.com/',
+              'Netflix':'https://www.netflix.com/','Disney+':'https://www.disneyplus.com/','YouTube':'https://www.youtube.com/',
+              'TikTok':'https://www.tiktok.com/','Spotify':'https://open.spotify.com/'}
+SERVICES={name:SERVICE_URLS[name] for name in unlock_checks.SERVICE_ORDER}
+AI_SERVICES=unlock_checks.AI_SERVICES
+VIDEO_SERVICES=unlock_checks.VIDEO_SERVICES
+TLS_CONTEXT=ssl.create_default_context()
 from node_formats import outbound
 from pathlib import Path
 import tempfile
@@ -24,8 +32,9 @@ def handshake(s,auth):
         raise OSError('SOCKS 身份验证失败')
 
 
-def request(port,url,auth):
-    u=urlsplit(url); h=u.hostname; p=u.port or 443
+def browse(port,url,auth,method='GET',headers=None,body=None,max_body=262144):
+    u=urlsplit(url); h=u.hostname; p=u.port or (443 if u.scheme=='https' else 80)
+    if u.scheme not in ('http','https') or not h:raise ValueError('unsupported URL')
     with socket.create_connection(('127.0.0.1',port),timeout=8) as s:
         s.settimeout(8); handshake(s,auth)
         name=h.encode('idna'); s.sendall(b'\x05\x01\x00\x03'+bytes([len(name)])+name+p.to_bytes(2,'big'))
@@ -33,10 +42,47 @@ def request(port,url,auth):
         if r[0]!=5 or r[3] not in (1,3,4):raise OSError('SOCKS 回复错误')
         if r[1]: raise OSError('SOCKS connect '+str(r[1]))
         n={1:4,4:16}.get(r[3]); n=exact(s,1)[0] if r[3]==3 else n; exact(s,n+2)
-        with ssl.create_default_context().wrap_socket(s,server_hostname=h) as t:
+        wrapped=TLS_CONTEXT.wrap_socket(s,server_hostname=h) if u.scheme=='https' else s
+        try:
+            wrapped.settimeout(8)
             path=u.path or '/'; path+=('?'+u.query) if u.query else ''
-            t.sendall(f'GET {path} HTTP/1.1\r\nHost: {h}\r\nUser-Agent: Mozilla/5.0\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n'.encode())
-            res=http.client.HTTPResponse(t); res.begin(); return res.status,res.getheader('Location',''),res.read(65536).decode('utf-8','replace')
+            payload=body.encode('utf-8') if isinstance(body,str) else (body or b'')
+            request_headers={'Host':h,'User-Agent':'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131 Safari/537.36',
+                             'Accept':'*/*','Accept-Language':'en-US,en;q=0.9','Accept-Encoding':'identity','Connection':'close'}
+            request_headers.update(headers or {})
+            if payload:request_headers['Content-Length']=str(len(payload))
+            method=method.upper()
+            head='\r\n'.join([f'{method} {path} HTTP/1.1',*[f'{key}: {value}' for key,value in request_headers.items() if value is not None]])
+            wrapped.sendall((head+'\r\n\r\n').encode('utf-8')+payload)
+            response=http.client.HTTPResponse(wrapped); response.begin()
+            data=response.read(max_body)
+            header_map={key.lower():value for key,value in response.getheaders()}
+            return response.status,header_map,data.decode('utf-8','replace')
+        finally:
+            if wrapped is not s:
+                try:wrapped.close()
+                except OSError:pass
+
+
+def request(port,url,auth):
+    status,headers,body=browse(port,url,auth,max_body=65536)
+    return status,headers.get('location',''),body
+
+
+def follow(port,url,auth,stop,method='GET',headers=None,body=None,max_body=131072,limit=5):
+    seen=set(); current=url; hops=0
+    while True:
+        guard(stop)
+        status,located,data=browse(port,current,auth,method=method,headers=headers,body=body,max_body=max_body)
+        location=located.get('location','').strip()
+        if status in (301,302,303,307,308) and location and hops<limit:
+            target=urljoin(current,location)
+            if urlsplit(target).scheme not in ('http','https') or len(target)>4096 or target in seen:
+                return status,located,data,hops,current
+            seen.add(current); current=target; hops+=1
+            if status==303:method='GET'; body=None
+            continue
+        return status,located,data,hops,current
 def classify(name,status,loc,body):
     if name=='Google' and re.search(r'https?://(?:www\.)?google\.(?:com\.hk|cn)(?:/|$)',loc,re.I): return '香港/中国跳转迹象'
     if status==451:return 'HTTP 451 地区/法律限制'
@@ -109,14 +155,16 @@ def check(item,services,stop):
         row=[label,addr,data.get('country',''),data.get('org',''),ms,'']
     except Exception as exc:
         return [label,'','','','',str(exc)]+['未测']*len(SERVICES)
-    for name,url in SERVICES.items():
-        if stop.is_set() or name not in services:
-            row.append('未测')
-            continue
-        try:
-            row.append(classify(name,*request(port,url,auth)))
-        except Exception as exc:
-            row.append('未确认 '+str(exc))
+
+    def fetch(url,method='GET',headers=None,body=None,max_body=65536):
+        guard(stop)
+        return browse(port,url,auth,method=method,headers=headers,body=body,max_body=max_body)
+
+    def follow_url(url,limit=5,max_body=131072,headers=None):
+        guard(stop)
+        return follow(port,url,auth,stop,limit=limit,max_body=max_body,headers=headers)
+
+    row.extend(unlock_checks.check_services(fetch,follow_url,data.get('country',''),services,stop))
     return row
 
 

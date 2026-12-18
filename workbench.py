@@ -17,7 +17,7 @@ import storage
 from tasks import guard
 
 BASE = Path(__file__).resolve().parent
-VERSION = "1.1.0-alpha.6"
+VERSION = "1.1.0-alpha.7"
 PROJECT = "https://github.com/benze4706/CF-Toolbox"
 API = "https://api.github.com/repos/benze4706/CF-Toolbox/releases/latest"
 RELEASES = "https://api.github.com/repos/benze4706/CF-Toolbox/releases?per_page=30"
@@ -210,8 +210,8 @@ class Archive:
 
     def save_nodes(self, run_id, network, rows, services):
         """Store sanitized node results only; raw share links and templates never enter SQLite."""
-        cleaned = [[str(value) for value in list(row)[:8]] for row in rows]
-        cleaned = [row + [''] * (8 - len(row)) for row in cleaned]
+        cleaned = [[str(value) for value in list(row)[:9]] for row in rows]
+        cleaned = [row + [''] * (9 - len(row)) for row in cleaned]
         order = [name for name in services if isinstance(name, str)]
         payload = json.dumps(dict(rows=cleaned, services=order), ensure_ascii=False)
         stamp = datetime.now().isoformat(timespec="microseconds")
@@ -252,7 +252,7 @@ class Archive:
             rows = data['rows']
             if not isinstance(rows, list) or any(not isinstance(item, list) for item in rows):
                 raise ValueError
-            return dict(rows=[[str(value) for value in item[:8]] for item in rows],
+            return dict(rows=[[str(value) for value in item[:9]] for item in rows],
                         services=json.loads(services), network=network, stamp=stamp)
         except (TypeError, ValueError, KeyError):
             raise ValueError('节点历史已损坏，无法打开') from None

@@ -1,3 +1,11 @@
+# v1.1.0-alpha.7
+
+新增原创 SVG 矢量应用图标：深蓝到青绿渐变、白色云朵、测试路径和珊瑚色通过徽章；重新生成多尺寸 `app.ico`、256px PNG，并显式设置 Qt 应用/窗口图标，修正任务栏默认白板图标。
+
+节点检测升级为真正的 AI/影音解锁检测，默认选择「全部服务」：ChatGPT 读取 OpenAI 地区合规接口与边缘 trace，Claude/Copilot/Grok 读取各自 Cloudflare trace；Gemini、YouTube、TikTok、Spotify、Google 使用可达性与官方地区列表推断；Netflix 检查两个标题并区分完整可用/仅原创；Disney+ 检查地区不可用跳转。界面新增「解锁概况」列，底部按 AI/影音分组显示逐平台状态，区分可用、仅部分、受限、推断可达与失败。检测方案参考 yt1988/unlock-check（MIT）与 oneclickvirt/UnlockTests（Apache-2.0），署名和许可证随包分发。
+
+Windows 安装版与便携版现随包集成 Xray-core v26.11.9。设置页显示当前内核版本，新增「检查内核更新」，可与 GitHub 最新版比较、校验 SHA-256、备份旧内核并更新；保留「回滚内核」。下载代理新增两跳代理链，例如 `socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890`（第一跳须为 SOCKS5），通过 curl preproxy 串联并仅用于下载与内核更新。
+
 # v1.1.0-alpha.6
 
 「官方抽样…」改为独立确认弹窗，可选 IPv4/IPv6、1–100000 个候选和端口，并明确提示抽样不会自动测速。抽样数量、协议与端口写入设置，确认后同步回主界面。

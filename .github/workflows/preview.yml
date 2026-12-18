@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Prepare pinned runtime and Qt
+      - name: Prepare pinned runtime, Qt and Xray
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -26,10 +26,13 @@ jobs:
           python -c "import zipfile,hashlib; z=zipfile.ZipFile('old.zip'); files=[n for n in z.namelist() if '/runtime/' in n and not n.endswith('/')]; assert hashlib.sha256(''.join(sorted(hashlib.sha256(z.read(n)).hexdigest()+'  '+n.split('/',2)[2]+'\n' for n in files)).encode()).hexdigest()=='3bbe8ba2081ad42448f78ae13e325ea93f80e9ad03a57c6662348b2d6c5dc1f5'; z.extractall('old',files)"
           if ($LASTEXITCODE) { exit 1 }
           python -m pip download --only-binary=:all: --no-deps -d wheels PySide6-Essentials==6.8.3 shiboken6==6.8.3
+          curl.exe -L --fail --retry 3 -o xray.zip "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip"
+          if ($LASTEXITCODE) { exit 1 }
+          if ((Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower() -ne '1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d') { throw 'Xray checksum mismatch' }
       - name: Build and test
         run: |
           $runtime = (Get-ChildItem old -Directory -Recurse -Filter runtime | Select-Object -First 1).FullName
-          python build_preview.py "$runtime" wheels
+          python build_preview.py "$runtime" wheels xray.zip
           if ($LASTEXITCODE) { exit 1 }
       - name: Run desktop tests
         env:
@@ -49,17 +52,17 @@ jobs:
           }
           RunChecked $setup "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$target`""
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox-Preview_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.6') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.0-alpha.7') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           RunChecked "$target\uninstall\unins000.exe" '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
           if ((Test-Path $reg) -or (Test-Path "$target\desktop.py")) { throw 'Uninstall failed' }
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.6/ -o dist/CF-Toolbox-v1.1.0-alpha.6-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.0-alpha.7/ -o dist/CF-Toolbox-v1.1.0-alpha.7-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.6-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.0-alpha.7-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: preview
-          path: dist/CF-Toolbox-v1.1.0-alpha.6-*
+          path: dist/CF-Toolbox-v1.1.0-alpha.7-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -74,9 +77,9 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.0-alpha.6"
-          title="CF Toolbox v1.1.0-alpha.6 · Windows 预览版"
-          notes="功能与交互增强：官方抽样改为确认弹窗，可选择 IPv4/IPv6、1-100000 个候选和端口；测速设置可调单次超时和每入口尝试次数，并明确显示 HTTPS /cdn-cgi/trace 测法及其不检测节点解锁的边界。复制到 v2rayN 前可按模板生成包含原名、序号、入口 COLO、出口地区与耗时的节点名称，保留原协议和参数。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名，未附带代理内核。"
+          tag="v1.1.0-alpha.7"
+          title="CF Toolbox v1.1.0-alpha.7 · Windows 预览版"
+          notes="界面与内核升级：新增原创矢量应用图标；节点检测默认检测出口、5 个 AI 平台和 5 个影音平台，结果区显示解锁概况及逐平台状态（可用、仅部分、受限、推断可达、失败）。随包集成 Xray-core v26.11.9，支持在线检查更新、SHA-256 校验和回滚；下载代理支持两跳代理链 socks5h://前置 -> http://或socks5://第二跳，改善 GitHub 下载。推荐下载 Setup-x64.exe，免安装请选 Windows-x64.zip。请备份旧数据，保留 v1.0。安装包未签名。"
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"
             gh release edit "$tag" --title "$title" --notes "$notes" --prerelease --repo "$GH_REPO"

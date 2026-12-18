@@ -189,7 +189,7 @@ def attach(app):
     tree.tag_configure('ok',foreground='#116754')
     info=tk.StringVar(value='选择左侧节点查看服务详情')
     ttk.Label(right,textvariable=info,wraplength=316).pack(fill='x',pady=4)
-    details=table(right,['服务','可达性 · 非解锁结论'],[95,218])
+    details=table(right,['服务','解锁 / 可达状态'],[95,218])
     def detail(*_):
         details.delete(*details.get_children())
         ids=tree.selection()

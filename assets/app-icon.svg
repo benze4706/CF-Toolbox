@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-labelledby="title desc">
+  <title id="title">CF Toolbox</title>
+  <desc id="desc">A Cloudflare cloud with a tested route and an orange availability check badge.</desc>
+  <defs>
+    <linearGradient id="bg" x1="28" y1="20" x2="230" y2="246" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#102D48"/>
+      <stop offset="0.58" stop-color="#0A5364"/>
+      <stop offset="1" stop-color="#07877A"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="translate(193 58) rotate(137) scale(145)" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#63E6D6" stop-opacity="0.44"/>
+      <stop offset="1" stop-color="#63E6D6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cloud" x1="85" y1="76" x2="176" y2="174" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#E5F8F5"/>
+    </linearGradient>
+    <linearGradient id="badge" x1="158" y1="140" x2="207" y2="205" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF8A62"/>
+      <stop offset="1" stop-color="#EC583F"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <rect x="8.75" y="8.75" width="238.5" height="238.5" rx="55.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="1.5"/>
+  <circle cx="188" cy="66" r="104" fill="url(#glow)"/>
+  <path d="M21 211c24-16 46-16 69 0s45 16 69 0 45-16 76 0" fill="none" stroke="#8CEADF" stroke-opacity="0.24" stroke-width="5" stroke-linecap="round"/>
+  <path d="M28 228c24-15 46-15 69 0s45 15 69 0 45-15 68 0" fill="none" stroke="#8CEADF" stroke-opacity="0.12" stroke-width="4" stroke-linecap="round"/>
+  <path d="M70 169c-25 0-45-19-45-42 0-21 16-38 37-41 8-32 36-55 70-55 37 0 67 25 73 59 23 2 40 21 40 44 0 25-21 46-46 46H70z" fill="#031724" fill-opacity="0.28"/>
+  <path d="M65 156c-24 0-43-18-43-40 0-21 16-37 36-40 8-31 36-53 69-53 36 0 65 24 71 58 22 2 39 20 39 42 0 24-20 44-44 44H65z" fill="url(#cloud)"/>
+  <path d="M83 119h42l22-22" fill="none" stroke="#0A7773" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="83" cy="119" r="8" fill="#0A7773"/>
+  <circle cx="147" cy="97" r="8" fill="#0A7773"/>
+  <circle cx="184" cy="180" r="41" fill="#041724" fill-opacity="0.28"/>
+  <circle cx="184" cy="175" r="40" fill="url(#badge)"/>
+  <circle cx="184" cy="175" r="35" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="2"/>
+  <path d="M164 176l14 14 27-32" fill="none" stroke="#FFFFFF" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

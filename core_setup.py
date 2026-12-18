@@ -20,18 +20,51 @@ import zipfile
 from downloads import download
 from tasks import guard, launch
 
+XRAY_API='https://api.github.com/repos/XTLS/Xray-core/releases/latest'
 
-def install(proxy,stop):
-    release=json.loads(download('https://api.github.com/repos/XTLS/Xray-core/releases/latest',proxy,stop))
-    tag=release['tag_name']
+
+def _version_key(tag):
+    return tuple(int(part) for part in re.findall(r'\d+',str(tag)))
+
+
+def version(exe=None):
+    path=Path(exe or find_core())
+    if not path.is_file():
+        return ''
+    try:
+        result=subprocess.run([str(path),'version'],timeout=8,capture_output=True,
+            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+    except (OSError,subprocess.SubprocessError):
+        return ''
+    text=(result.stdout or b'').decode('utf-8','replace')+'\n'+(result.stderr or b'').decode('utf-8','replace')
+    match=re.search(r'Xray\s+v?(\d+(?:\.\d+)+)',text,re.I)
+    return 'v'+match.group(1) if result.returncode==0 and match else ''
+
+
+def latest_release(proxy,stop):
+    release=json.loads(download(XRAY_API,proxy,stop))
+    tag=release.get('tag_name','') if isinstance(release,dict) else ''
     if not re.fullmatch(r'v[0-9.]+',tag):
         raise ValueError('版本格式无效')
-    asset=next((i for i in release['assets'] if i['name']=='Xray-windows-64.zip'),None)
+    asset=next((item for item in (release.get('assets') or []) if item.get('name')=='Xray-windows-64.zip'),None)
     if not asset or not re.fullmatch(r'sha256:[0-9a-f]{64}',asset.get('digest') or ''):
         raise ValueError('发行信息缺少 SHA-256，请手选本机内核')
     url=f'https://github.com/XTLS/Xray-core/releases/download/{tag}/{asset["name"]}'
-    data=download(url,proxy,stop,128*1024*1024,180)
-    if 'sha256:'+hashlib.sha256(data).hexdigest()!=asset['digest']:
+    return dict(tag=tag,url=url,digest=asset['digest'],size=int(asset.get('size') or 0),
+                notes=str(release.get('body') or '')[:2000])
+
+
+def check_update(proxy,stop,exe=None):
+    info=latest_release(proxy,stop)
+    current=version(exe)
+    info.update(current=current,newer=not current or _version_key(info['tag'])>_version_key(current))
+    return info
+
+
+def install(proxy,stop):
+    info=latest_release(proxy,stop)
+    data=download(info['url'],proxy,stop,128*1024*1024,180)
+    if 'sha256:'+hashlib.sha256(data).hexdigest()!=info['digest']:
         raise ValueError('内核校验失败')
     dest=ROOT/'bin'/'xray'
     dest.mkdir(parents=True,exist_ok=True)
@@ -51,6 +84,12 @@ def install(proxy,stop):
             shutil.copy2(target,Path(d)/'old.exe')
             os.replace(Path(d)/'old.exe',dest/'xray.previous.exe')
         os.replace(exe,target)
+        try:
+            metadata=dest/'version.json'
+            if metadata.exists():shutil.copy2(metadata,dest/'version.previous.json')
+            metadata.write_text(json.dumps(dict(version=info['tag'],source=info['url'],sha256=info['digest']),indent=2),encoding='utf8')
+        except OSError:
+            pass
         return str(target)
 
 
@@ -76,6 +115,16 @@ def rollback():
         raise
     if hold.exists():
         os.replace(hold,previous)
+    current_meta=dest/'version.json'; previous_meta=dest/'version.previous.json'
+    if previous_meta.exists():
+        hold_meta=dest/'version.rollback.tmp'
+        if current_meta.exists():os.replace(current_meta,hold_meta)
+        try:
+            os.replace(previous_meta,current_meta)
+        except OSError:
+            if hold_meta.exists() and not current_meta.exists():os.replace(hold_meta,current_meta)
+            raise
+        if hold_meta.exists():os.replace(hold_meta,previous_meta)
     return str(active)
 
 

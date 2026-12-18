@@ -1,3 +1,7 @@
+# v1.1.0-alpha.7
+
+unlock_checks.py 通过 node_engine.browse/follow 的 SOCKS 通道访问服务接口，按平台执行 API、边缘 trace、重定向或地区列表判断；node_engine.SERVICES 保持原有顺序以兼容 v1.0 节点界面。desktop 默认检测全部 5 个 AI 与 5 个影音平台并显示概况/详情。build_preview.py 接受经 SHA-256 固定的 Xray Windows 发布包并布置到 `bin/xray/`；core_setup 负责版本查询、最新发行检查、哈希校验、更新与元数据回滚。downloads.proxy_config 用 curl preproxy + proxy 串联两跳下载代理。
+
 # v1.1.0-alpha.6
 
 probe.measure 接收 timeout 与 attempts 参数，jobs.run 将设置传入探测并保存到批次元数据；多次尝试要求 COLO 一致后输出平均耗时。官方抽样、测速设置和节点命名使用独立 QDialog，结果回写设置与主界面。node_formats.rename 只替换分享链接显示名，不修改出站协议字段。

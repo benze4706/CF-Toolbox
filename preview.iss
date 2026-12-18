@@ -1,6 +1,6 @@
-﻿#define Version "1.1.0-alpha.6"
+﻿#define Version "1.1.0-alpha.7"
 #ifdef TestBuild
-#define Identifier "CF-Toolbox-Test-110a6"
+#define Identifier "CF-Toolbox-Test-110a7"
 #else
 #define Identifier "CF-Toolbox-Preview"
 #endif
@@ -8,7 +8,7 @@
 AppId={#Identifier}
 AppName=CF Toolbox Preview
 AppVersion={#Version}
-VersionInfoVersion=1.1.0.6
+VersionInfoVersion=1.1.0.7
 AppPublisher=benze4706
 AppPublisherURL=https://github.com/benze4706/CF-Toolbox
 AppUpdatesURL=https://github.com/benze4706/CF-Toolbox/releases
@@ -104,6 +104,11 @@ Name: "{group}\CF Toolbox 预览版"; Filename: "{app}\CF-Toolbox.exe"; WorkingD
 Name: "{group}\卸载 CF Toolbox 预览版"; Filename: "{uninstallexe}"; Tasks: starticon
 [Run]
 Filename: "{app}\CF-Toolbox.exe"; Description: "启动 CF Toolbox"; Flags: nowait postinstall skipifsilent
+[UninstallDelete]
+Type: files; Name: "{app}\bin\xray\xray.previous.exe"
+Type: files; Name: "{app}\bin\xray\xray.rollback.tmp"
+Type: files; Name: "{app}\bin\xray\version.previous.json"
+Type: files; Name: "{app}\bin\xray\version.rollback.tmp"
 [Code]
 var
   RemoveData: Boolean;

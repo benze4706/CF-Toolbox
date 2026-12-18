@@ -1,3 +1,9 @@
+# v1.1.0-alpha.7
+
+Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，30 项全部通过。新增覆盖：SVG/PNG/ICO 图标与窗口图标；ChatGPT/Claude/Gemini/Netflix/Disney+/YouTube 的模拟响应判断；分组解锁概况与详情；node_engine 通过模拟 browse 输出逐平台结果；Xray 更新检查与 UI 提示；代理链合法/非法格式和 curl preproxy/proxy 配置生成。
+
+旧版离线回归同步通过：`test_formats.py` 30 项、`test_history.py` 13 项、`test_resume.py` 19 项、`test_center.py` 32 项、`regression.py` 52 项。`build_preview.py` 使用固定 hash 的 Xray 包成功构建 `CF-Toolbox-v1.1.0-alpha.7-Windows-x64.zip`（45,357,754 字节，SHA-256 `d048696ff2d79c38fbd5ba8c37dc946b32dc228a0f473421b8ff0a646edfee5e`），包内 `bin/xray/xray.exe` 执行 `version` 输出 Xray 26.11.9，打包代码可自动发现内核并识别为 `v26.11.9`；打包运行库执行 `desktop.py --self-test` 退出码 0。所有 AI/影音平台的自动化测试均使用模拟 HTTP 响应，没有在本轮自动访问真实平台；真实服务、真实代理节点、任务栏图标缓存和在线 Xray 更新仍需实机验收。
+
 # v1.1.0-alpha.6
 
 Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，26 项全部通过。新增检查：测速设置默认值与保存、超时和每入口次数实际传入探测（2 个候选 × 3 次尝试）、单入口 3 次平均耗时、官方抽样弹窗数量/协议/端口回填并进入官方随机任务、VLESS/VMess 重命名保留出站配置、默认/自定义节点命名、重名自动追加序号和命名模板校验。
