@@ -21,7 +21,9 @@ CITIES.update(FUK='福冈',NGO='名古屋',OKA='冲绳',CTS='札幌',PUS='釜山
 ASIA.update(*(REG[k] for k in ('hk','jp','sg','kr','tw')))
 PREFS = ROOT/'settings.json'
 DEFAULT = dict(host='www.cloudflare.com', workers=50, region='亚洲', proxy='system', core='',
-               dark_mode=False, update_channel='auto', network='默认网络')
+               dark_mode=False, update_channel='auto', network='默认网络',
+               probe_timeout=4, probe_attempts=2, sample_count=500, sample_version=4, sample_port=443,
+               node_name_template='{name}-{seq} · {colo}→{country} · {ms}ms')
 
 
 def atomic(path, text):
@@ -85,6 +87,12 @@ def load_safe(path, defaults):
         'dark_mode':lambda v:type(v) is bool,
         'update_channel':lambda v:isinstance(v,str) and v in ('auto','stable','preview'),
         'network':lambda v:isinstance(v,str) and len(v)<=60,
+        'probe_timeout':lambda v:type(v) is int and 1<=v<=20,
+        'probe_attempts':lambda v:type(v) is int and 1<=v<=5,
+        'sample_count':lambda v:type(v) is int and 1<=v<=100000,
+        'sample_version':lambda v:v in (4,6),
+        'sample_port':lambda v:type(v) is int and 1<=v<=65535,
+        'node_name_template':lambda v:isinstance(v,str) and 0<len(v.strip())<=160,
     }
     for key,value in data.items():
         if key not in obj:

@@ -1,3 +1,7 @@
+# v1.1.0-alpha.6
+
+probe.measure 接收 timeout 与 attempts 参数，jobs.run 将设置传入探测并保存到批次元数据；多次尝试要求 COLO 一致后输出平均耗时。官方抽样、测速设置和节点命名使用独立 QDialog，结果回写设置与主界面。node_formats.rename 只替换分享链接显示名，不修改出站协议字段。
+
 # v1.1.0-alpha.5
 
 控件样式由 QSS 与 `assets/` 下的浅色/深色箭头图标共同提供；`style(dark)` 按当前主题选择图标，`build_preview.py` 将资源目录打包进便携版和安装版。优选测速页使用固定宽度的居中数字框，并明确标注协议、抽样数量、端口和并发含义。

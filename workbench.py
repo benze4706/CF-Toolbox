@@ -17,7 +17,7 @@ import storage
 from tasks import guard
 
 BASE = Path(__file__).resolve().parent
-VERSION = "1.1.0-alpha.5"
+VERSION = "1.1.0-alpha.6"
 PROJECT = "https://github.com/benze4706/CF-Toolbox"
 API = "https://api.github.com/repos/benze4706/CF-Toolbox/releases/latest"
 RELEASES = "https://api.github.com/repos/benze4706/CF-Toolbox/releases?per_page=30"

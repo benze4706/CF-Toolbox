@@ -42,8 +42,13 @@ def run(old,mode,options,sources,group,arg,stop,emit):
         proxy=options['proxy']
         region=options['region']
         host=options['host']
+        try:timeout=max(1,min(20,int(options.get('probe_timeout',4))))
+        except (TypeError,ValueError):timeout=4
+        try:attempts=max(1,min(5,int(options.get('probe_attempts',2))))
+        except (TypeError,ValueError):attempts=2
         testing=mode in ('测速','一键优选')
-        batch.meta=dict(mode=mode,group=group,region=region,host=host,network=options.get("network",""),run_id=uuid.uuid4().hex)
+        batch.meta=dict(mode=mode,group=group,region=region,host=host,network=options.get("network",""),
+                        probe_timeout=timeout,probe_attempts=attempts,run_id=uuid.uuid4().hex)
         def merge(items,tag):
             for item in items:
                 guard(stop)
@@ -130,7 +135,7 @@ def run(old,mode,options,sources,group,arg,stop,emit):
             if total:
                 emit('begin',total)
             def check(ip):
-                return probe.measure(ip,host,None,stop)
+                return probe.measure(ip,host,None,stop,timeout,attempts)
             for i,(ip,job) in enumerate(bounded(batch.scope,check,options['workers'],stop),1):
                 try:
                     row=job.result()

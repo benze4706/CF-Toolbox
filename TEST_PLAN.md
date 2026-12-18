@@ -1,3 +1,9 @@
+# v1.1.0-alpha.6
+
+Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，26 项全部通过。新增检查：测速设置默认值与保存、超时和每入口次数实际传入探测（2 个候选 × 3 次尝试）、单入口 3 次平均耗时、官方抽样弹窗数量/协议/端口回填并进入官方随机任务、VLESS/VMess 重命名保留出站配置、默认/自定义节点命名、重名自动追加序号和命名模板校验。
+
+旧版离线回归同步通过：`test_formats.py` 30 项、`test_history.py` 13 项、`test_resume.py` 19 项、`test_center.py` 32 项、`regression.py` 52 项。`build_preview.py` 成功生成 `CF-Toolbox-v1.1.0-alpha.6-Windows-x64.zip`，打包运行库执行 `desktop.py --self-test` 退出码 0。以上探测均使用模拟或本地回环；真实 Cloudflare 网络、代理节点、v2rayN 导入和 Windows 模态弹窗体验仍需实机复核。
+
 # v1.1.0-alpha.5
 
 Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，22 项全部通过。新增检查：四套浅色/深色上下/下拉箭头资源存在，样式表按主题引用正确图标和数字框上下箭头规则；优选测速页包含「协议」「抽样数量」「端口」「并发」标签，IPv4、500、443、50 默认值和控件宽度正确。

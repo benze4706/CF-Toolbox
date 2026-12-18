@@ -1,6 +1,6 @@
-﻿#define Version "1.1.0-alpha.5"
+﻿#define Version "1.1.0-alpha.6"
 #ifdef TestBuild
-#define Identifier "CF-Toolbox-Test-110a5"
+#define Identifier "CF-Toolbox-Test-110a6"
 #else
 #define Identifier "CF-Toolbox-Preview"
 #endif
@@ -8,7 +8,7 @@
 AppId={#Identifier}
 AppName=CF Toolbox Preview
 AppVersion={#Version}
-VersionInfoVersion=1.1.0.5
+VersionInfoVersion=1.1.0.6
 AppPublisher=benze4706
 AppPublisherURL=https://github.com/benze4706/CF-Toolbox
 AppUpdatesURL=https://github.com/benze4706/CF-Toolbox/releases

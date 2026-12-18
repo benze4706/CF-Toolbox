@@ -6,12 +6,97 @@ from endpoints import endpoint
 class Invalid(ValueError):
     pass
 
+DEFAULT_NAME_TEMPLATE='{name}-{seq} · {colo}→{country} · {ms}ms'
+NAME_FIELDS=('name','seq','colo','country','https','ms','entry','exit')
+NAME_PRESETS=(
+    ('保留原名 + 入口/出口 + 耗时',DEFAULT_NAME_TEMPLATE),
+    ('简洁序号 + 入口/出口 + 耗时','CF-{seq} · {colo}→{country} · {ms}ms'),
+    ('出口地区优先','{country}出-{seq} · {colo}入 · {ms}ms'),
+    ('原名 + 入口 HTTPS 耗时','{name}-{seq} · {colo} · HTTPS {https}ms'),
+)
+
 def decode(s):
     s=''.join(s.split())
     return base64.b64decode(s+'='*(-len(s)%4),altchars=b'-_',validate=True).decode('utf-8-sig')
 
 def encode(s):
     return base64.b64encode(s.encode()).decode()
+
+
+def clean_name(value):
+    return re.sub(r'\s+',' ',re.sub(r'[\x00-\x1f\x7f]+',' ',str(value or ''))).strip()
+
+
+def format_name(pattern,values,seq=1):
+    if not isinstance(pattern,str) or not pattern.strip():
+        raise ValueError('命名模板不能为空')
+    data={field:'' for field in NAME_FIELDS}
+    for key,value in values.items():
+        if key in data:data[key]='' if value is None else str(value)
+    data['name']=(clean_name(data['name']) or 'CF')[:24]
+    data['seq']=f'{int(seq):02d}'
+    data['colo']=clean_name(data['colo']) or '未知'
+    data['country']=clean_name(data['country']) or '未知'
+    data['https']=clean_name(data['https']) or '—'
+    data['ms']=clean_name(data['ms']) or '—'
+    data['entry']=clean_name(data['entry']) or '—'
+    data['exit']=clean_name(data['exit']) or '—'
+    try:
+        name=pattern.format_map(data)
+    except (KeyError,ValueError,IndexError) as exc:
+        raise ValueError('命名模板格式无效，请只使用列出的变量') from exc
+    name=clean_name(name)
+    if not name:
+        raise ValueError('命名结果为空')
+    return name[:96]
+
+
+def remark(link):
+    try:
+        link=str(link).strip()
+        scheme,raw=link.split('://',1)
+        low=scheme.lower()
+        if low=='vmess' and '@' not in raw:
+            data=json.loads(decode(raw.split('#')[0]))
+            return clean_name(data.get('ps',''))
+        if low=='ssr':
+            body=decode(raw.split('#')[0])
+            if '/?' in body:
+                args=dict(parse_qsl(body.split('/?',1)[1],keep_blank_values=True))
+                if args.get('remarks'):
+                    return clean_name(decode(args['remarks']))
+            return ''
+        return clean_name(unquote(urlsplit(link).fragment))
+    except Exception:
+        return ''
+
+
+def rename(link,name):
+    """Replace only the display name, leaving credentials, transport and target intact."""
+    clean=clean_name(name) or 'CF'
+    link=str(link).strip()
+    convert(link)
+    scheme,raw=link.split('://',1)
+    low=scheme.lower()
+    if low=='ssr':
+        body=decode(raw.split('#')[0])
+        head,_,params=body.partition('/?')
+        args=dict(parse_qsl(params,keep_blank_values=True))
+        args['remarks']=base64.urlsafe_b64encode(clean.encode()).decode().rstrip('=')
+        body=head+'/?'+urlencode(args)
+        return 'ssr://'+base64.urlsafe_b64encode(body.encode()).decode().rstrip('=')
+    if low=='vmess' and '@' not in raw:
+        data=json.loads(decode(raw.split('#')[0]))
+        data['ps']=clean
+        return 'vmess://'+encode(json.dumps(data,ensure_ascii=False,separators=(',',':')))
+    if low=='ss' and '@' not in raw.split('#')[0].split('?')[0]:
+        raw_no_frag=raw.split('#')[0]
+        payload=decode(raw_no_frag.split('?')[0].rstrip('/'))
+        auth,address=payload.rsplit('@',1)
+        tail=raw_no_frag[len(raw_no_frag.split('?')[0]):]
+        return 'ss://'+quote(auth,safe=':')+'@'+address+tail+'#'+quote(clean,safe='')
+    parsed=urlsplit(link)
+    return urlunsplit((parsed.scheme,parsed.netloc,parsed.path,parsed.query,quote(clean,safe='')))
 
 def links_from(text):
     if len(text)>2_000_000:

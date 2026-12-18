@@ -187,18 +187,18 @@ class Preview(unittest.TestCase):
         stop=threading.Event()
         releases=[
             dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.1.0-alpha.5',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.1.0-alpha.6',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.1.0-alpha.6',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.1.0-alpha.7',prerelease=True,draft=False,body='new'),
             dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.1.0-alpha.6',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.1.0-alpha.7',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.1.0-alpha.6'
+        tag='v1.1.0-alpha.7'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -375,6 +375,101 @@ class Preview(unittest.TestCase):
         w.theme.setCurrentIndex(1)
         self.assertTrue(w.save(True))
         self.assertIn('chevron-down-dark.png',w.styleSheet())
+
+    def test_speed_settings_and_custom_measure(self):
+        w=self.w
+        self.assertIn('每入口 2 次',w.method_hint.text())
+        self.assertIn('单次超时 4 秒',w.method_hint.text())
+        self.assertIn('/cdn-cgi/trace',w.method_hint.text())
+        self.assertIn('不检测代理节点',w.method_hint.text())
+        dialog=d.SpeedSettingsDialog(w,4,2)
+        self.assertEqual(dialog.values(),(4,2))
+        dialog.timeout.setValue(7)
+        dialog.attempts.setValue(3)
+        self.assertEqual(dialog.values(),(7,3))
+        with patch.object(d.SpeedSettingsDialog,'exec',return_value=d.QDialog.DialogCode.Accepted), \
+             patch.object(d.SpeedSettingsDialog,'values',return_value=(7,3)):
+            w.speed_settings()
+        self.assertEqual((w.options['probe_timeout'],w.options['probe_attempts']),(7,3))
+        self.assertIn('每入口 3 次',w.method_hint.text())
+        self.assertIn('单次超时 7 秒',w.method_hint.text())
+        self.run_job('一键优选')
+        self.assertEqual(self.probe.call_count,6)
+        self.assertEqual(self.probe.call_args.args[2],7)
+        with patch.object(probe,'probe',return_value=(20,'HKG')) as measured:
+            result=probe.measure('1.1.1.1:443','example.com',None,threading.Event(),timeout=2,attempts=3)
+        self.assertEqual(result,('1.1.1.1:443','HKG',20))
+        self.assertEqual(measured.call_count,3)
+        measured.assert_called_with('1.1.1.1:443','example.com',2)
+
+    def test_official_sample_dialog(self):
+        w=self.w
+        dialog=d.SampleSettingsDialog(w,500,4,443)
+        self.assertEqual(dialog.values(),(500,4,443))
+        dialog.count.setValue(1234)
+        dialog.version.setCurrentIndex(1)
+        dialog.port.setValue(2053)
+        self.assertEqual(dialog.values(),(1234,6,2053))
+        with patch.object(d.SampleSettingsDialog,'exec',return_value=d.QDialog.DialogCode.Accepted), \
+             patch.object(d.SampleSettingsDialog,'values',return_value=(1234,6,2053)), \
+             patch.object(w,'start') as started:
+            w.sample_settings()
+        self.assertEqual((w.count.value(),4+2*w.version.currentIndex(),w.port.value()),(1234,6,2053))
+        started.assert_called_once_with('官方随机')
+
+    def test_node_formats_naming(self):
+        uid=str(uuid.uuid4())
+        self.assertEqual(d.cfg.DEFAULT['node_name_template'],d.node_formats.DEFAULT_NAME_TEMPLATE)
+        link=f'vless://{uid}@example.org:443?security=tls&type=ws&path=%2Fws#OldName'
+        renamed=d.node_formats.rename(link,'香港-01 · HKG→HK · 813ms')
+        self.assertEqual(d.node_formats.remark(renamed),'香港-01 · HKG→HK · 813ms')
+        self.assertEqual(d.node_formats.convert(renamed)[0],d.node_formats.convert(link)[0])
+        vm=dict(v='2',add='example.org',port='443',id=uid,net='ws',tls='tls',path='/ws',ps='OldVM')
+        vm_link='vmess://'+d.node_formats.encode(json.dumps(vm))
+        renamed_vm=d.node_formats.rename(vm_link,'CF-02 · NRT→JP · 765ms')
+        self.assertEqual(d.node_formats.remark(renamed_vm),'CF-02 · NRT→JP · 765ms')
+        self.assertEqual(d.node_formats.convert(renamed_vm)[0],d.node_formats.convert(vm_link)[0])
+        self.assertEqual(d.node_formats.format_name(d.node_formats.DEFAULT_NAME_TEMPLATE,
+            dict(name='香港节点',colo='HKG',country='HK',ms='813'),1),'香港节点-01 · HKG→HK · 813ms')
+        with self.assertRaises(ValueError):d.node_formats.format_name('{unknown}',{},1)
+
+    def test_node_naming_dialog_and_copy(self):
+        w=self.w
+        uid=str(uuid.uuid4())
+        link=f'vless://{uid}@example.org:443?security=tls&type=ws#香港节点'
+        w.live={'43.174.195.1:443':link,'35.189.187.249:443':link}
+        w.live_names={'43.174.195.1:443':'香港节点','35.189.187.249:443':'香港节点'}
+        w.node_rows={
+            '43.174.195.1:443':['43.174.195.1:443','NRT','594','104.28.157.42','JP',765,'成功',''],
+            '35.189.187.249:443':['35.189.187.249:443','TPE','602','104.28.159.154','TW',812,'成功',''],
+        }
+        w.refresh_nodes()
+        w.copy_nodes()
+        copied=app.clipboard().text().splitlines()
+        self.assertEqual([d.node_formats.remark(item) for item in copied],
+                         ['香港节点-01 · NRT→JP · 765ms','香港节点-02 · TPE→TW · 812ms'])
+        self.assertTrue(all(d.node_formats.convert(item)[0]==d.node_formats.convert(link)[0] for item in copied))
+        dialog=d.NodeNamingDialog(w,d.node_formats.DEFAULT_NAME_TEMPLATE)
+        dialog.template.setText('CF-{seq} · {country}出 · {ms}ms')
+        self.assertEqual(dialog.preview.text(),'CF-01 · HK出 · 813ms')
+        self.assertTrue(dialog.save_button.isEnabled())
+        dialog.template.setText('{unknown}')
+        self.assertFalse(dialog.save_button.isEnabled())
+        self.assertIn('模板不可用',dialog.error.text())
+        dialog.reset_default()
+        self.assertEqual(dialog.values(),d.node_formats.DEFAULT_NAME_TEMPLATE)
+        with patch.object(d.NodeNamingDialog,'exec',return_value=d.QDialog.DialogCode.Accepted), \
+             patch.object(d.NodeNamingDialog,'values',return_value='CF-{seq} · {country}出 · {ms}ms'):
+            w.node_naming()
+        self.assertEqual(w.options['node_name_template'],'CF-{seq} · {country}出 · {ms}ms')
+        w.copy_nodes()
+        copied=app.clipboard().text().splitlines()
+        self.assertEqual([d.node_formats.remark(item) for item in copied],
+                         ['CF-01 · JP出 · 765ms','CF-02 · TW出 · 812ms'])
+        w.options['node_name_template']='CF节点'
+        w.copy_nodes()
+        copied=app.clipboard().text().splitlines()
+        self.assertEqual([d.node_formats.remark(item) for item in copied],['CF节点','CF节点 · 2'])
 
     def test_screens(self):
         self.run_job('一键优选')

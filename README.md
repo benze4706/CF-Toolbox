@@ -1,6 +1,6 @@
-# CF Toolbox v1.1.0-alpha.5
+# CF Toolbox v1.1.0-alpha.6
 
-Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录试用。[下载预览版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0-alpha.5) · [稳定版](https://github.com/benze4706/CF-Toolbox/releases/latest)
+Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录试用。[下载预览版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0-alpha.6) · [稳定版](https://github.com/benze4706/CF-Toolbox/releases/latest)
 
 ## 运行与安装
 
@@ -8,15 +8,15 @@ Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录
 2. 在 Windows 设置 → 应用 → 已安装的应用中找到 CF Toolbox Preview，或运行安装目录中的 uninstall\unins000.exe。默认保留历史和设置。明确选择清理才会删除已知的数据文件。此目录可能与其他预览版共享。静默卸载保留数据。
 3. 便携版完整解压到可写目录后双击 **CF-Toolbox.exe**。数据保存在同目录 Data 文件夹。便携版无需注册或卸载，更新前请备份 Data。
 4. 使用「历史记录 → 导入 v1.0」，选择旧程序目录或 results。只迁移候选与测速批次，保留原文件。未标注网络的批次归入“默认网络”。原有 v1.0 节点检测历史、模板、数据源配置和代理设置不会自动迁移。v1.1 新产生的节点检测结果会脱敏保存，可按批次重新查看；原始分享链接、模板和凭据不会进入 SQLite。历史列表可选择其他网络的批次后点「打开选中批次」。
-5. 在「优选测速」填写自己的域名。右上角网络档案可手动输入，按回车切换。候选池非空时一键优选复用当前候选，不重复拉取。要使用全新候选，可切换到新的网络档案。
-6. 在结果中选中入口或筛选后点「带入节点检测」。粘贴一条模板，确认 IP、端口和入口后开始。独立节点模式支持批量链接、文件及 Base64 正文。内核未随包分发，在设置中选择自己信任的 Xray 程序。Mihomo 位置见下方兼容说明。
+5. 在「优选测速」填写自己的域名，右上角网络档案可手动输入并按回车切换。「官方抽样…」会打开确认框，可选择 IPv4 / IPv6、1–100000 个候选和端口；抽样只生成候选，不会自动测速。「测速设置…」可调单次超时（1–20 秒）和每入口尝试次数（1–5 次）。当前测法为对每个入口执行 HTTPS 握手并请求测试域名的 `/cdn-cgi/trace`，读取 `colo` 判定实测入口，多次 COLO 不一致记为失败，耗时取平均值并按目标地区过滤。该页只验证 Cloudflare 入口响应与耗时，不检测代理节点协议、出口 IP 或服务解锁。
+6. 在结果中选中入口或筛选后点「带入节点检测」。粘贴一条模板，确认 IP、端口和入口后开始。独立节点模式支持批量链接、文件及 Base64 正文。内核未随包分发，在设置中选择自己信任的 Xray 程序。复制成功节点前可点「命名规则…」选择预设或自定义模板，默认格式为 `原名-序号 · 入口COLO→出口地区 · 查询ms`，例如 `香港节点-01 · HKG→HK · 813ms`；修改名称不会改动协议、地址、端口、认证或传输参数，重名会自动追加序号。
 7. 设置页可选择「稳定版」或「预览版」更新通道；预览构建默认跟随预览通道。右上角「检查更新」使用下载代理读取 GitHub 发行信息，发现更高版本后由用户决定是否下载，核对同名文件的 GitHub SHA-256 后打开目录。设置页也支持按需下载并校验 Xray，以及回滚到已验证的 `xray.previous.exe`。此阶段需要手动安装或解压，安装器会尝试在安装失败时恢复被覆盖的文件，无法保障断电恢复或安装完成后降级。
 
 **兼容入口**　start.bat 保留 v1.0 界面和原有工具，数据仍在其运行目录，和新界面不共用会话。新界面已加入深色主题、节点检测历史、更新通道、配置与历史数据库损坏隔离、Xray 回滚，并完善了导航、按钮状态、空列表引导、搜索、数字与下拉控件、滚动条和空闲任务提示。尚未移植全部数据中心工具和多层筛选。请保管好包含 IP 或配置的文件，勿上传个人运行目录。
 
 ## 源码与验证
 
-源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 22 项覆盖界面交互、控件资源、按钮状态、安装、更新、节点历史和配置/数据库恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
+源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 26 项覆盖界面交互、测速参数、抽样弹窗、节点命名、安装、更新和历史恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
 
 准备干净的 v1.0 Windows x64 runtime 以及 PySide6-Essentials 6.8.3 和 shiboken6 6.8.3 的 win_amd64 轮子，执行 python build_preview.py runtime wheels。在 Windows 使用 Inno Setup 6 编译 preview.iss，编译之前请确保 dist/staging 为刚生成的原始目录。源码包含许可证说明及校验值，参见 THIRD_PARTY.md。旧版 build.py 仅用于 v1.0。
 

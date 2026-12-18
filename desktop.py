@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
     QPushButton,QTableView,QAbstractItemView,QHeaderView,QLineEdit,QComboBox,
     QSpinBox,QFileDialog,QMessageBox,QStackedWidget,QPlainTextEdit,QProgressBar,
-    QButtonGroup,QMenu
+    QButtonGroup,QMenu,QDialog,QSizePolicy
 )
 import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions
 import settings as cfg
@@ -263,6 +263,145 @@ class Grid(QTableView):
         self.items.replace(rows)
         self.viewport().update()
 
+
+class SpeedSettingsDialog(QDialog):
+    def __init__(self,parent,timeout=4,attempts=2):
+        super().__init__(parent)
+        self.setObjectName('base')
+        if parent is not None:self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle('优选测速设置')
+        self.setModal(True)
+        self.setMinimumWidth(540)
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(24,22,24,20)
+        layout.setSpacing(14)
+        layout.addWidget(label('优选测速设置','section'))
+        info=label('测法：对每个入口执行 HTTPS 握手并请求测试域名的 /cdn-cgi/trace，按响应中的 colo 判定实测入口，再按目标地区筛选。','muted')
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        self.timeout=spin(1,20,timeout,112)
+        self.timeout.setToolTip('单次 HTTPS 连接与响应读取的超时时间，1 到 20 秒。')
+        self.attempts=spin(1,5,attempts,112)
+        self.attempts.setToolTip('每个入口独立测试的次数，1 到 5 次，最终取平均值。')
+        row(layout,label('单次超时（秒）'),self.timeout,label('每入口测几次'),self.attempts,None)
+        hint=label('多次结果中只要实测 COLO 不一致，该入口就记为失败；此测法只验证入口响应和耗时，不验证代理节点、出口 IP 或服务解锁。','muted')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        row(layout,None,button('取消',self.reject),button('保存设置',self.accept,'primary'))
+
+    def values(self):
+        return self.timeout.value(),self.attempts.value()
+
+
+class SampleSettingsDialog(QDialog):
+    def __init__(self,parent,count=500,version=4,port=443):
+        super().__init__(parent)
+        self.setObjectName('base')
+        if parent is not None:self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle('官方 IP 抽样')
+        self.setModal(True)
+        self.setMinimumWidth(540)
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(24,22,24,20)
+        layout.setSpacing(14)
+        layout.addWidget(label('官方 IP 抽样设置','section'))
+        info=label('从 Cloudflare 官方 IPv4 / IPv6 号段随机抽取候选 IP。抽样只生成并保存候选，不会自动测速。','muted')
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        self.version=combo(['IPv4','IPv6'])
+        self.version.setCurrentIndex(1 if int(version)==6 else 0)
+        self.version.setToolTip('选择 Cloudflare 官方 IPv4 或 IPv6 号段。')
+        self.count=spin(1,100000,count,120)
+        self.count.setToolTip('本次要随机抽取的 IP 数量，最多 100000 个。')
+        self.port=spin(1,65535,port,120)
+        self.port.setToolTip('为每个抽样 IP 附加的端口，HTTPS 通常为 443。')
+        row(layout,label('IP 协议'),self.version,label('抽样数量'),self.count,label('端口'),self.port,None)
+        hint=label('相同 IP 的不同端口会分别保留。抽样完成后可点击「一键优选」复用候选进行测速。','muted')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        row(layout,None,button('取消',self.reject),button('开始抽样',self.accept,'primary'))
+
+    def values(self):
+        return self.count.value(),4+2*self.version.currentIndex(),self.port.value()
+
+
+class NodeNamingDialog(QDialog):
+    SAMPLE=dict(name='香港节点',colo='HKG',country='HK',https='360',ms='813',
+                entry='43.174.195.1:443',exit='104.28.156.209')
+
+    def __init__(self,parent,template):
+        super().__init__(parent)
+        self.setObjectName('base')
+        if parent is not None:self.setStyleSheet(parent.styleSheet())
+        self.setWindowTitle('节点命名规则')
+        self.setModal(True)
+        self.setMinimumWidth(640)
+        layout=QVBoxLayout(self)
+        layout.setContentsMargins(24,22,24,20)
+        layout.setSpacing(12)
+        layout.addWidget(label('复制到 v2rayN 时的节点名称','section'))
+        info=label('只修改节点显示名称，保留协议、地址、端口、认证信息和传输参数。','muted')
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        preset_values=[item[1] for item in node_formats.NAME_PRESETS]
+        self.preset=combo([item[0] for item in node_formats.NAME_PRESETS]+['自定义'])
+        match=next((index for index,value in enumerate(preset_values) if value==template),len(preset_values))
+        self.preset.setCurrentIndex(match)
+        self.template=QLineEdit(template)
+        self.template.setPlaceholderText(node_formats.DEFAULT_NAME_TEMPLATE)
+        self.template.setMaxLength(160)
+        row(layout,label('预设'),self.preset)
+        row(layout,label('命名模板'),self.template)
+        layout.addWidget(label('预览','muted'))
+        self.preview=label('','section')
+        self.preview.setWordWrap(True)
+        layout.addWidget(self.preview)
+        self.error=label('','muted')
+        self.error.setWordWrap(True)
+        layout.addWidget(self.error)
+        variables=label('可用变量：{name} 原名（最多24字） · {seq} 两位序号 · {colo} 入口 COLO · '
+                        '{country} 出口地区 · {https} 入口 HTTPS 耗时 · {ms} 出口查询耗时 · '
+                        '{entry} 入口 · {exit} 出口 IP','muted')
+        variables.setWordWrap(True)
+        layout.addWidget(variables)
+        self.save_button=button('保存规则',self.accept,'primary')
+        row(layout,None,button('恢复默认',self.reset_default),button('取消',self.reject),self.save_button)
+        self.preset.currentIndexChanged.connect(self.preset_changed)
+        self.template.textChanged.connect(self.template_changed)
+        self.refresh_preview()
+
+    def reset_default(self):
+        self.preset.setCurrentIndex(0)
+
+    def preset_changed(self,index):
+        presets=node_formats.NAME_PRESETS
+        if 0<=index<len(presets):
+            self.template.setText(presets[index][1])
+
+    def template_changed(self,*_):
+        presets=node_formats.NAME_PRESETS
+        index=self.preset.currentIndex()
+        if index<len(presets) and self.template.text()!=presets[index][1]:
+            self.preset.blockSignals(True)
+            self.preset.setCurrentIndex(len(presets))
+            self.preset.blockSignals(False)
+        self.refresh_preview()
+
+    def refresh_preview(self):
+        try:
+            name=node_formats.format_name(self.template.text(),self.SAMPLE,1)
+        except ValueError as exc:
+            self.preview.setText('—')
+            self.error.setText('模板不可用：'+str(exc))
+            self.save_button.setEnabled(False)
+        else:
+            self.preview.setText(name)
+            self.error.setText('名称中的序号按本次复制的成功节点从 01 开始；重名时会自动追加序号。')
+            self.save_button.setEnabled(True)
+
+    def values(self):
+        return self.template.text().strip()
+
 def iprows(records):
     return [(a,c,cfg.CITIES.get(c,CITIES.get(c,'未知')),ms) for a,c,ms in records]
 
@@ -282,6 +421,7 @@ class Window(QMainWindow):
         self.worker=None
         self.node_rows={}
         self.live={}
+        self.live_names={}
         self.setWindowTitle('CF Toolbox  ·  '+wb.VERSION)
         self.resize(1170,760)
         self.setMinimumSize(970,610)
@@ -399,20 +539,28 @@ class Window(QMainWindow):
         self.area=combo(AREAS)
         self.area.setCurrentText(next((k for k,v in AREAS.items() if v==self.options['region']),'亚洲'))
         self.area.setToolTip('按实测入口地区筛选测速结果。')
-        self.workers=spin(1,100,self.options['workers'],88)
+        self.workers=spin(1,100,int(self.options.get('workers',50)),88)
         self.workers.setToolTip('并发测速数，允许 1 到 100。')
         form=card(box)
         row(form,label('测试域名'),self.host,label('目标地区'),self.area,label('并发'),self.workers,None,
             button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
-        self.count=spin(1,100000,500,112)
+        self.count=spin(1,100000,int(self.options.get('sample_count',500)),112)
         self.count.setToolTip('官方抽样生成的候选数量。')
         self.version=combo(['IPv4','IPv6'])
+        self.version.setCurrentIndex(1 if self.options.get('sample_version')==6 else 0)
         self.version.setToolTip('选择 IPv4 或 IPv6 官方号段。')
-        self.port=spin(1,65535,443,112)
+        self.port=spin(1,65535,int(self.options.get('sample_port',443)),112)
         self.port.setToolTip('抽样候选使用的端口，HTTPS 通常为 443。')
         row(form,label('协议'),self.version,label('抽样数量'),self.count,label('端口'),self.port,
-            button('官方抽样',lambda:self.start('官方随机')),
+            button('官方抽样…',self.sample_settings),button('测速设置…',self.speed_settings),
             None,button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
+        self.method_hint=label('','muted')
+        self.method_hint.setWordWrap(True)
+        self.method_hint.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
+        form.addWidget(self.method_hint)
+        self.host.textChanged.connect(self.update_method_hint)
+        self.workers.valueChanged.connect(self.update_method_hint)
+        self.update_method_hint()
         self.search=QLineEdit()
         self.search.setPlaceholderText('搜索 IP、COLO 或城市')
         self.search.setClearButtonEnabled(True)
@@ -436,7 +584,8 @@ class Window(QMainWindow):
         self.exit_filter.setPlaceholderText('按入口、出口地区或状态筛选')
         self.exit_filter.setClearButtonEnabled(True)
         self.exit_filter.textChanged.connect(self.refresh_nodes)
-        row(box,self.exit_filter,None,button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
+        row(box,self.exit_filter,None,button('命名规则…',self.node_naming),
+            button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
         self.nodes_table=Grid(['节点 / 入口','COLO','HTTPS ms','出口 IP','地区','查询 ms','状态'])
         self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
         box.addWidget(self.nodes_table,1)
@@ -515,6 +664,46 @@ class Window(QMainWindow):
         text='将复用当前候选' if self.batch.tags else '候选池为空，点击一键优选将先拉取'
         self.summary.setText(f'{self.host.text()}   /   {self.area.currentText()}   ·   {text}')
 
+    def update_method_hint(self,*_):
+        if not hasattr(self,'method_hint'):
+            return
+        host=self.host.text().strip() or '未填写域名'
+        timeout=self.options.get('probe_timeout',4)
+        attempts=self.options.get('probe_attempts',2)
+        self.method_hint.setText(
+            f'测法：HTTPS 握手 + GET https://{host}/cdn-cgi/trace · 每入口 {attempts} 次，'
+            f'单次超时 {timeout} 秒，并发 {self.workers.value()} · 仅验证入口响应与实测 COLO，'
+            '不检测代理节点或服务解锁。')
+
+    def speed_settings(self):
+        if self.worker:return self.say('请先等待当前任务结束')
+        dialog=SpeedSettingsDialog(self,int(self.options.get('probe_timeout',4)),
+                                   int(self.options.get('probe_attempts',2)))
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            timeout,attempts=dialog.values()
+            self.options.update(probe_timeout=timeout,probe_attempts=attempts)
+            if self.save(True):
+                self.update_method_hint()
+                self.say(f'测速设置已保存：每入口 {attempts} 次，单次超时 {timeout} 秒')
+
+    def sample_settings(self):
+        if self.worker:return self.say('请先等待当前任务结束')
+        dialog=SampleSettingsDialog(self,self.count.value(),4+2*self.version.currentIndex(),self.port.value())
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            count,version,port=dialog.values()
+            self.count.setValue(count)
+            self.version.setCurrentIndex(1 if version==6 else 0)
+            self.port.setValue(port)
+            self.start('官方随机')
+
+    def node_naming(self):
+        if self.worker:return self.say('请先等待当前任务结束')
+        template=self.options.get('node_name_template') or node_formats.DEFAULT_NAME_TEMPLATE
+        dialog=NodeNamingDialog(self,template)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.options['node_name_template']=dialog.values()
+            if self.save(True):self.say('节点命名规则已保存')
+
     def save(self,quiet=False):
         try:
             host=self.host.text().strip().lower()
@@ -525,9 +714,11 @@ class Window(QMainWindow):
             channel='preview' if self.channel.currentIndex()==1 else 'stable'
             self.options.update(host=host,proxy=proxy,core=self.core.text().strip(),
                 network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()],
-                dark_mode=dark,update_channel=channel)
+                dark_mode=dark,update_channel=channel,sample_count=self.count.value(),
+                sample_version=4+2*self.version.currentIndex(),sample_port=self.port.value())
             cfg.save(cfg.PREFS,self.options)
             self.apply_theme()
+            self.update_method_hint()
             if not quiet:self.say('设置已保存')
             self.describe()
             return True
@@ -563,6 +754,7 @@ class Window(QMainWindow):
         self.data_view()
         self.node_rows.clear()
         self.live.clear()
+        self.live_names.clear()
         self.refresh_nodes()
         self.render_history()
         self.describe()
@@ -662,6 +854,7 @@ class Window(QMainWindow):
         self.network.setText(self.active)
         self.input.clear()
         self.live.clear()
+        self.live_names.clear()
         self.node_rows={}
         for raw in data['rows']:
             row=list(raw[:8])+['']*(8-len(raw))
@@ -713,7 +906,8 @@ class Window(QMainWindow):
     def start(self,mode,arg=None):
         if self.worker:return self.say('请先等待当前任务结束')
         if not self.save(True):return
-        if mode=='官方随机':arg=(self.count.value(),4+2*self.version.currentIndex(),self.port.value())
+        if mode=='官方随机' and arg is None:
+            arg=(self.count.value(),4+2*self.version.currentIndex(),self.port.value())
         source=self.batch
         if isinstance(arg,jobs.Batch):
             source=jobs.Batch(tags={**self.batch.tags,**arg.tags},origins=self.batch.origins)
@@ -762,6 +956,7 @@ class Window(QMainWindow):
 
     def mode_changed(self):
         self.live.clear()
+        self.live_names.clear()
         self.node_rows.clear()
         self.exit_filter.clear()
         if not self.node_mode.currentIndex():self.preview()
@@ -773,6 +968,7 @@ class Window(QMainWindow):
         self.node_mode.setCurrentIndex(0)
         self.node_mode.blockSignals(False)
         self.live.clear()
+        self.live_names.clear()
         self.node_rows={a:[a,c,ms,'—','—','—','待检测',''] for a,c,_,ms in
                        (self.results.chosen() or self.results.items.rows)}
         self.exit_filter.clear()
@@ -811,6 +1007,7 @@ class Window(QMainWindow):
         exe=self.options['core']
         items=[]
         originals={}
+        base_names={}
         try:
             text=self.input.toPlainText()
             if self.node_mode.currentIndex():
@@ -819,15 +1016,18 @@ class Window(QMainWindow):
                         out,_,kind,host,port=node_formats.convert(line)
                         key=f'#{n} {kind} {host}:{port}'
                         originals[key]=line
+                        base_names[key]=node_formats.remark(line) or 'CF'
                     except node_formats.Invalid as exc:
                         key=f'#{n} 格式错误'
                         out={'invalid':str(exc)}
                     items.append((key,out))
             else:
                 template=node_formats.single(text)
+                base_name=node_formats.remark(template) or 'CF'
                 for a,c,*_ in self.nodes_table.chosen() or self.nodes_table.items.rows:
                     out,link,*_=node_formats.convert(template,a,c)
                     originals[a]=link
+                    base_names[a]=base_name
                     items.append((a,out))
             if not items:raise ValueError('请提供节点或刷新优选入口')
             if any('protocol' in o for _,o in items) and not Path(exe).is_file():
@@ -836,10 +1036,12 @@ class Window(QMainWindow):
         if self.node_mode.currentIndex():
             self.node_rows.clear()
             self.live.clear()
+            self.live_names.clear()
         for key,_ in items:
             r=self.node_rows.get(key,[key,'—','—'])
             self.node_rows[key]=r[:3]+['—','—','—','排队中','']
         self.live.update(originals)
+        self.live_names.update(base_names)
         self.exit_filter.clear()
         self.refresh_nodes()
         names=list(node_engine.SERVICES)
@@ -853,10 +1055,34 @@ class Window(QMainWindow):
 
     def copy_nodes(self):
         rows=self.nodes_table.chosen() or self.nodes_table.items.rows
-        values=[self.live[r[0]] for r in rows if r[6]=='成功' and r[0] in self.live]
-        if not values:return self.say('当前范围没有成功节点')
+        selected=[row for row in rows if row[6]=='成功' and row[0] in self.live]
+        if not selected:return self.say('当前范围没有成功节点')
+        template=self.options.get('node_name_template') or node_formats.DEFAULT_NAME_TEMPLATE
+        values=[]
+        display_names=[]
+        used=set()
+        for seq,row in enumerate(selected,1):
+            key=row[0]
+            raw=self.live[key]
+            fields=dict(name=self.live_names.get(key) or node_formats.remark(raw) or 'CF',
+                        colo=row[1],country=row[4],https=row[2],ms=row[5],entry=key,exit=row[3])
+            try:
+                name=node_formats.format_name(template,fields,seq)
+            except ValueError as exc:
+                return self.say(f'命名规则无效：{exc}')
+            if name in used:
+                base=name[:90]
+                index=2
+                while f'{base} · {index}' in used:index+=1
+                name=f'{base} · {index}'
+            used.add(name)
+            display_names.append(name)
+            try:
+                values.append(node_formats.rename(raw,name))
+            except ValueError as exc:
+                return self.say(f'节点命名失败：{exc}')
         QApplication.clipboard().setText('\n'.join(values))
-        self.say(f'已复制 {len(values)} 条，请在 v2rayN 按 Ctrl+V，导入后清理剪贴板')
+        self.say(f'已按规则命名并复制 {len(values)} 条：{display_names[0]}')
 
     def request(self,kind,fn):
         if self.worker:return self.say('已有任务运行中')
