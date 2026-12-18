@@ -1,0 +1,690 @@
+"""CF Toolbox • Qt preview, shares the tested v1 engines."""
+import csv
+import json
+import queue
+import re
+import sys
+import threading
+from pathlib import Path
+from PySide6.QtCore import Qt, QTimer, QUrl, QAbstractTableModel, QModelIndex
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
+    QPushButton,QTableView,QAbstractItemView,QHeaderView,QLineEdit,QComboBox,
+    QSpinBox,QFileDialog,QMessageBox,QStackedWidget,QPlainTextEdit,QProgressBar,
+    QButtonGroup,QMenu
+)
+import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions
+import settings as cfg
+import workbench as wb
+from tasks import launch
+
+PAGES = ['工作台','优选测速','节点检测','历史记录','数据管理','设置']
+AREAS = {'全球':'全球','亚洲':'亚洲','新加坡':'sg','香港':'hk','日本':'jp','韩国':'kr','台湾':'tw','美国':'us'}
+CITIES = json.loads((wb.BASE/'colo-cities.json').read_text('utf8'))
+IP_COLS = ['IP 与端口','实测入口','城市','HTTPS ms']
+STYLE = """
+QWidget {color:#193047; font-size:14px; font-family:"Microsoft YaHei UI","Noto Sans CJK SC"; }
+QWidget#base {background:#f4f7fb;}
+QFrame#rail {background:#122c43;border-radius:0;}
+QLabel#brand {color:white;font-weight:700;font-size:20px;}
+QLabel#muted {color:#688094;font-size:13px;}
+QLabel#title {font-size:25px;font-weight:700;}
+QLabel#metric {font-size:26px;font-weight:700;color:#00796c;}
+QLabel#section {font-size:17px;font-weight:600;}
+QLabel#caption {color:#b6cbdc;font-size:13px;}
+QFrame#card {background:white;border:1px solid #dbe5ee;border-radius:12px;}
+QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:white;border:1px solid #cedbe7;border-radius:7px;padding:7px 11px;min-height:20px;}
+QPushButton:hover {background:#e9f3fa;}
+QPushButton#primary {color:white;background:#00796c;border-color:#00796c;font-weight:600;}
+QPushButton#primary:hover {background:#00685f;}
+QPushButton#nav {text-align:left;background:transparent;border:0;color:#d5e4ed;padding:12px 15px;}
+QPushButton#nav:hover {background:#21425a;}
+QPushButton#nav:checked {background:#0a746d;color:white;font-weight:600;}
+QPushButton:disabled {color:#8393a3;background:#edf2f6;}
+QTableView {border:1px solid #dbe5ee;border-radius:9px;background:white;alternate-background-color:#f7fafc;selection-background-color:#d1f3eb;selection-color:#004c49;}
+QHeaderView::section {background:#e8eff6;border:0;padding:9px;text-align:left;color:#435e75;font-weight:600;}
+QProgressBar {background:#dde9ef;border:0;border-radius:2px;}
+QProgressBar::chunk {background:#008877;border-radius:2px;}
+QMenu {background:white;padding:5px;}
+QMenu::item:selected {background:#d1f3eb;}
+"""
+
+def label(s, name=''):
+    w=QLabel(str(s))
+    w.setTextFormat(Qt.PlainText)
+    w.setObjectName(name)
+    return w
+
+def button(s, fn, style=''):
+    w=QPushButton(s)
+    w.setObjectName(style)
+    w.clicked.connect(lambda checked=False: fn())
+    return w
+
+def row(parent,*widgets):
+    b=QHBoxLayout()
+    b.setSpacing(9)
+    parent.addLayout(b)
+    for w in widgets:
+        if w is None:b.addStretch()
+        else:b.addWidget(w)
+    return b
+
+def combo(values):
+    c=QComboBox()
+    c.addItems(list(values))
+    return c
+
+def spin(lo,hi,val):
+    w=QSpinBox()
+    w.setRange(lo,hi)
+    w.setValue(val)
+    return w
+
+def card(box):
+    frame=QFrame()
+    frame.setObjectName('card')
+    layout=QVBoxLayout(frame)
+    layout.setContentsMargins(19,15,19,15)
+    layout.setSpacing(8)
+    box.addWidget(frame)
+    return layout
+
+class Data(QAbstractTableModel):
+    def __init__(self,headers):
+        super().__init__()
+        self.headers=headers
+        self.rows=[]
+        self.order=None
+
+    def columnCount(self,parent=QModelIndex()):return len(self.headers)
+    def rowCount(self,parent=QModelIndex()):return len(self.rows)
+    def headerData(self,i,orientation,role):
+        if orientation==Qt.Horizontal and role==Qt.DisplayRole:return self.headers[i]
+
+    def data(self,index,role):
+        if index.isValid() and role in (Qt.DisplayRole,Qt.ToolTipRole):
+            return str(self.rows[index.row()][index.column()])
+
+    def replace(self,rows):
+        self.beginResetModel()
+        self.rows=list(rows)
+        if self.order:
+            i,descending=self.order
+            def key(r):
+                v=r[i]
+                return (0,v) if isinstance(v,(float,int)) else (1,str(v))
+            self.rows.sort(key=key,reverse=descending)
+        self.endResetModel()
+
+    def sort(self,i,order):
+        self.order=(i,order==Qt.DescendingOrder) if i>=0 else None
+        self.replace(self.rows)
+
+class Grid(QTableView):
+    def __init__(self,headers):
+        super().__init__()
+        self.items=Data(headers)
+        self.setModel(self.items)
+        self.setShowGrid(False)
+        self.setAlternatingRowColors(True)
+        self.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.verticalHeader().hide()
+        self.verticalHeader().setDefaultSectionSize(38)
+        self.horizontalHeader().setDefaultAlignment(Qt.AlignLeft|Qt.AlignVCenter)
+        self.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.horizontalHeader().setMinimumSectionSize(90)
+        self.horizontalHeader().setSortIndicator(-1,Qt.AscendingOrder)
+        self.setSortingEnabled(True)
+        self.doubleClicked.connect(lambda _:self.copy())
+        QShortcut(QKeySequence.Copy,self,activated=self.copy).setContext(Qt.WidgetShortcut)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.customContextMenuRequested.connect(self.menu)
+
+    def chosen(self):
+        return [self.items.rows[i.row()] for i in self.selectionModel().selectedRows()]
+
+    def copy(self):
+        if self.chosen():
+            QApplication.clipboard().setText('\n'.join(str(r[0]) for r in self.chosen()))
+
+    def menu(self,pos):
+        m=QMenu(self)
+        m.addAction('复制首列',self.copy)
+        m.addAction('全选',self.selectAll)
+        m.exec(self.viewport().mapToGlobal(pos))
+
+    def show_rows(self,rows):self.items.replace(rows)
+
+def iprows(records):
+    return [(a,c,cfg.CITIES.get(c,CITIES.get(c,'未知')),ms) for a,c,ms in records]
+
+class Window(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.root,self.portable=wb.init_data()
+        self.db=wb.Archive(self.root)
+        self.options=cfg.load(cfg.PREFS,cfg.DEFAULT)
+        self.sources=cfg.load_sources()
+        self.batch=jobs.Batch()
+        self.messages=queue.Queue()
+        self.stop=threading.Event()
+        self.worker=None
+        self.node_rows={}
+        self.live={}
+        self.setWindowTitle('CF Toolbox  ·  '+wb.VERSION)
+        self.resize(1170,760)
+        self.setMinimumSize(970,610)
+        self.setStyleSheet(STYLE)
+        widget=QWidget()
+        widget.setObjectName('base')
+        self.setCentralWidget(widget)
+        layout=QHBoxLayout(widget)
+        layout.setContentsMargins(0,0,0,0)
+        layout.setSpacing(0)
+        rail=QFrame()
+        rail.setObjectName('rail')
+        rail.setFixedWidth(188)
+        layout.addWidget(rail)
+        nav=QVBoxLayout(rail)
+        nav.setContentsMargins(14,26,14,22)
+        nav.addWidget(label('  CF Toolbox','brand'))
+        nav.addWidget(label('   v'+wb.VERSION,'caption'))
+        nav.addSpacing(30)
+        self.group=QButtonGroup(self)
+        for i,title in enumerate(PAGES):
+            b=button(f'{i+1:02}    {title}',lambda j=i:self.goto(j),'nav')
+            nav.addWidget(b)
+            self.group.addButton(b,i)
+            b.setCheckable(True)
+            if i==4:nav.addStretch()
+        body=QVBoxLayout()
+        body.setContentsMargins(26,20,26,14)
+        body.setSpacing(14)
+        layout.addLayout(body,1)
+        self.title=label('','title')
+        self.network=QLineEdit(self.options.get('network') or '默认网络')
+        self.network.setMaximumWidth(160)
+        self.network.setMaxLength(60)
+        self.network.editingFinished.connect(self.switch)
+        row(body,self.title,None,label('网络档案','muted'),self.network,button('检查更新',self.update_check))
+        self.stack=QStackedWidget()
+        body.addWidget(self.stack,1)
+        self.status=label('就绪 · 本地数据','muted')
+        self.status.setWordWrap(True)
+        self.cancel=button('停止任务',self.stop.set)
+        self.cancel.setEnabled(False)
+        self.progress=QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        body.addWidget(self.progress)
+        row(body,self.status,None,self.cancel)
+        for setup in (self.home,self.speed,self.nodes,self.history,self.manage,self.preferences):
+            page=QWidget()
+            box=QVBoxLayout(page)
+            box.setContentsMargins(0,0,0,0)
+            box.setSpacing(13)
+            self.stack.addWidget(page)
+            setup(box)
+        self.timer=QTimer(self)
+        self.timer.timeout.connect(self.poll)
+        self.timer.start(75)
+        self.active=''
+        self.switch()
+        self.goto(0)
+
+    def goto(self,i):
+        self.group.button(i).setChecked(True)
+        self.title.setText(PAGES[i])
+        self.stack.setCurrentIndex(i)
+        if i==0:self.describe()
+        if i==2 and not self.node_mode.currentIndex() and not self.node_rows and self.results.items.rows:
+            self.preview()
+
+    def home(self,box):
+        hero=card(box)
+        row(hero,label('从当前网络开始优选','section'),None,
+            button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
+        self.summary=label('','muted')
+        self.summary.setWordWrap(True)
+        hero.addWidget(self.summary)
+        metrics=row(box)
+        self.metrics=[]
+        for s in ('候选端点','可用入口','最低 HTTPS','本网络历史'):
+            tile=card(metrics)
+            tile.addWidget(label(s,'muted'))
+            value=label('—','metric')
+            tile.addWidget(value)
+            self.metrics.append(value)
+        row(box,label('最近一次测速 · 前 10 名','section'),None,button('查看全部',lambda:self.goto(1)),button('复测前十',self.top_test))
+        self.top=Grid(IP_COLS)
+        box.addWidget(self.top,1)
+        row(box,label('按 HTTPS 耗时排序，切换网络档案可分别查看历史。','muted'),None,button('导入旧版记录',self.migrate))
+
+    def speed(self,box):
+        self.host=QLineEdit(self.options['host'])
+        self.host.setMinimumWidth(190)
+        self.area=combo(AREAS)
+        self.area.setCurrentText(next((k for k,v in AREAS.items() if v==self.options['region']),'亚洲'))
+        self.workers=spin(1,100,self.options['workers'])
+        form=card(box)
+        row(form,label('测试域名'),self.host,label('目标地区'),self.area,label('并发'),self.workers,None,
+            button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
+        self.count=spin(1,100000,500)
+        self.version=combo(['IPv4','IPv6'])
+        self.port=spin(1,65535,443)
+        row(form,self.version,self.count,label('端口'),self.port,button('官方抽样',lambda:self.start('官方随机')),
+            None,button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
+        self.search=QLineEdit()
+        self.search.setPlaceholderText('搜索 IP、COLO 或城市')
+        self.search.textChanged.connect(self.filter)
+        self.result_count=label('','muted')
+        row(box,self.search,self.result_count,None,button('导出 CSV',self.export),button('复测选中',self.retest),button('带入节点检测',self.preview,'primary'))
+        self.results=Grid(IP_COLS)
+        box.addWidget(self.results,1)
+
+    def nodes(self,box):
+        self.node_mode=combo(['主表入口 + 模板','独立节点'])
+        self.service=combo(['仅出口','AI 服务','影音服务','全部服务'])
+        row(box,self.node_mode,button('刷新入口',self.preview),self.service,None,button('导入节点文件',self.node_file),button('开始检测',self.run_nodes,'primary'))
+        self.input=QPlainTextEdit()
+        self.input.setPlaceholderText('粘贴一条 VLESS / VMess / Trojan 模板，或选择独立节点后每行粘贴一条链接')
+        self.input.setMaximumHeight(84)
+        box.addWidget(self.input)
+        self.node_mode.currentIndexChanged.connect(self.mode_changed)
+        self.exit_filter=QLineEdit()
+        self.exit_filter.setPlaceholderText('按入口、出口地区或状态筛选')
+        self.exit_filter.textChanged.connect(self.refresh_nodes)
+        row(box,self.exit_filter,None,button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
+        self.nodes_table=Grid(['节点 / 入口','COLO','HTTPS ms','出口 IP','地区','查询 ms','状态'])
+        box.addWidget(self.nodes_table,1)
+        self.detail=label('选择记录查看服务响应。网络可达不代表服务已解锁。','muted')
+        self.detail.setWordWrap(True)
+        self.detail.setMaximumHeight(90)
+        box.addWidget(self.detail)
+        self.nodes_table.selectionModel().selectionChanged.connect(self.details)
+
+    def history(self,box):
+        row(box,label('所有网络 · 按批次保存','section'),None,button('备份数据库',self.backup),
+            button('导入 v1.0',self.migrate),button('打开选中批次',self.restore,'primary'))
+        self.timeline=Grid(['时间','网络档案','测试域名','操作','候选','可用'])
+        box.addWidget(self.timeline,1)
+
+    def manage(self,box):
+        self.view=combo(['候选池','社区数据源','COLO 地点'])
+        self.view.currentIndexChanged.connect(self.data_view)
+        self.lookup=QLineEdit()
+        self.lookup.setPlaceholderText('搜索当前列表')
+        self.lookup.textChanged.connect(self.data_view)
+        row(box,self.view,self.lookup,None,button('启用 / 停用来源',self.toggle),button('导入 IP',self.import_ips))
+        self.pool=Grid(['地址','分类','状态'])
+        box.addWidget(self.pool,1)
+        box.addWidget(label('地点表用于解释 COLO 代码，入口以本机测速为准。','muted'))
+
+    def preferences(self,box):
+        panel=card(box)
+        panel.addWidget(label('网络与内核','section'))
+        self.proxy=QLineEdit(self.options['proxy'])
+        self.core=QLineEdit(self.options.get('core') or core_setup.find_core())
+        self.proxy.setPlaceholderText('system / direct / http://127.0.0.1:端口 / socks5://127.0.0.1:端口')
+        row(panel,label('下载代理'),self.proxy)
+        row(panel,label('Xray 路径'),self.core,button('浏览',self.choose_core))
+        row(panel,label('测速始终本地直连，服务请求经被测节点发出。','muted'),None,button('保存设置',self.save,'primary'))
+        panel=card(box)
+        panel.addWidget(label('软件与数据','section'))
+        row(panel,label(f'当前版本  {wb.VERSION}  ·  '+('便携版' if self.portable else '用户目录模式')),None,
+            button('发行页',lambda:QDesktopServices.openUrl(QUrl(wb.PROJECT+'/releases'))),button('检查更新',self.update_check))
+        row(panel,label('历史记录和配置保存在独立目录','muted'),None,button('打开数据目录',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.root)))))
+        box.addStretch()
+
+
+    def say(self,msg):
+        self.status.setToolTip(str(msg))
+        self.status.setText(str(msg)[:67])
+
+    def describe(self):
+        text='将复用当前候选' if self.batch.tags else '候选池为空，点击一键优选将先拉取'
+        self.summary.setText(f'{self.host.text()}   /   {self.area.currentText()}   ·   {text}')
+
+    def save(self):
+        try:
+            host=self.host.text().strip().lower()
+            if len(host)>253 or not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?',part) for part in host.split('.')):
+                raise ValueError('请只输入域名，勿包含协议、路径或端口')
+            proxy=downloads.validate(self.proxy.text().strip())
+            self.options.update(host=host,proxy=proxy,core=self.core.text().strip(),
+                network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()])
+            cfg.save(cfg.PREFS,self.options)
+            self.say('设置已保存')
+            self.describe()
+            return True
+        except (OSError,ValueError) as e:
+            self.say(e)
+            return False
+
+    def switch(self):
+        name=self.network.text().strip() or '默认网络'
+        if self.active==name or self.worker:return
+        self.active=name
+        self.network.setText(name)
+        self.input.clear()
+        self.reload()
+        self.save()
+        self.say('当前网络档案 · '+name)
+
+    def reload(self):
+        recent=self.db.history(self.active)
+        self.batch=self.db.load(recent[0][0]) if recent else jobs.Batch()
+        latest=next((r for r in recent if r[4] in ('测速','一键优选','历史复测') or r[6]),None)
+        self.last=self.db.load(latest[0]) if latest else jobs.Batch()
+        self.render()
+
+    def render(self):
+        history=self.db.history()
+        self.timeline.show_rows([(r[1][:19].replace('T',' '),*r[2:],r[0]) for r in history])
+        self.search.clear()
+        self.filter()
+        self.top.show_rows(iprows(self.last.rows[:10]))
+        for w,v in zip(self.metrics,(len(self.batch.tags),len(self.last.rows),
+                f'{min(r[2] for r in self.last.rows)} ms' if self.last.rows else '—',
+                sum(r[2]==self.active for r in history))):
+            w.setText(str(v))
+        self.data_view()
+        self.node_rows.clear()
+        self.live.clear()
+        self.refresh_nodes()
+        self.describe()
+
+    def filter(self):
+        text=self.search.text().strip().casefold()
+        rows=[r for r in iprows(self.last.rows) if not text or text in str(r).casefold()]
+        self.results.show_rows(rows)
+        self.result_count.setText(f'{len(rows)} / {len(self.last.rows)} 条')
+
+    def data_view(self):
+        i=self.view.currentIndex()
+        text=self.lookup.text().strip().lower()
+        if i==0:rows=[(a,'、'.join(sorted(groups)),'候选') for a,groups in self.batch.tags.items()]
+        elif i==1:rows=[(u,d['group'],'启用' if d['enabled'] else '停用') for u,d in self.sources.items()]
+        else:rows=[(c,regions.COUNTRIES.get(c,'—'),cfg.CITIES.get(c,name)) for c,name in CITIES.items()]
+        self.pool.items.headers=[['IP 与端口','来源','状态'],['来源 URL','地区','状态'],['COLO','国家 / 地区','地点']][i]
+        self.pool.show_rows(r for r in rows if not text or text in str(r).lower())
+
+    def toggle(self):
+        if self.worker:return
+        if self.view.currentIndex()!=1 or not self.pool.chosen():
+            return self.say('请在社区数据源中选中一项或多项')
+        new={k:v.copy() for k,v in self.sources.items()}
+        for url,*_ in self.pool.chosen():new[url]['enabled']=not new[url]['enabled']
+        try:cfg.save(cfg.CONFIG,new)
+        except OSError as e:return self.say(e)
+        self.sources=new
+        self.data_view()
+
+    def restore(self):
+        if self.worker:return
+        if not self.timeline.chosen():return self.say('请先选择一条历史记录')
+        item=self.timeline.chosen()[0]
+        self.active=item[1]
+        self.network.setText(self.active)
+        self.input.clear()
+        self.batch=self.last=self.db.load(item[-1])
+        if item[2]:self.host.setText(item[2])
+        self.render()
+        self.goto(1 if self.last.rows else 4)
+        self.view.setCurrentIndex(0)
+        self.lookup.clear()
+        self.say('正在查看历史 · '+item[0])
+
+    def backup(self):
+        path=QFileDialog.getSaveFileName(self,'备份测速历史','CF-history.sqlite3','SQLite (*.sqlite3)')[0]
+        if path and Path(path).resolve()!=self.db.file.resolve():
+            self.request('备份',lambda:self.db.backup(path) or '备份成功')
+
+    def migrate(self):
+        folder=QFileDialog.getExistingDirectory(self,'选择 v1.0 程序目录或 results 文件夹')
+        if folder:self.request('迁移',lambda:self.db.migrate(Path(folder),self.stop))
+
+    def import_ips(self):
+        path=QFileDialog.getOpenFileName(self,'导入候选','','IP (*.txt *.csv *.json)')[0]
+        if path:self.start('导入',path)
+
+    def choose_core(self):
+        path=QFileDialog.getOpenFileName(self,'选择可信 Xray 内核','','Xray (xray.exe xray)')[0]
+        if path:self.core.setText(path)
+
+    def export(self):
+        rows=self.results.chosen() or self.results.items.rows
+        if not rows:return self.say('当前没有可导出结果')
+        path=QFileDialog.getSaveFileName(self,'导出结果','CF-results.csv','CSV (*.csv)')[0]
+        if path:
+            try:
+                with open(path,'w',encoding='utf-8-sig',newline='') as f:
+                    csv.writer(f).writerows([IP_COLS,*rows])
+                self.say(f'已导出 {len(rows)} 条')
+            except OSError as e:self.say(e)
+
+    def top_test(self):self.subset(self.top.items.rows)
+    def retest(self):self.subset(self.results.chosen())
+
+    def subset(self,rows):
+        if not rows:return self.say('请先选择待复测入口')
+        tags={r[0]:self.last.tags.get(r[0],{'本地'}) for r in rows}
+        self.start('测速',jobs.Batch(tags=tags,scope=list(tags),directory=self.last.directory or self.root))
+
+    def start(self,mode,arg=None):
+        if self.worker:return self.say('请先等待当前任务结束')
+        if not self.save():return
+        if mode=='官方随机':arg=(self.count.value(),4+2*self.version.currentIndex(),self.port.value())
+        source=self.batch
+        if isinstance(arg,jobs.Batch):
+            source=jobs.Batch(tags={**self.batch.tags,**arg.tags},origins=self.batch.origins)
+        options=self.options.copy()
+        def run():
+            def emit(k,v):
+                if k=='batch':
+                    batch,msg=v
+                    self.db.save(batch)
+                    self.messages.put(('batch',msg))
+                elif k in ('status','begin','row','failed'):
+                    self.messages.put((k,v))
+            jobs.run(source,mode,options,self.sources,'全部',arg,self.stop,emit)
+        self.request(mode,run)
+
+    def update_check(self):
+        if self.worker:return self.say('当前任务进行中，请稍后检查更新')
+        if self.save():
+            proxy=self.options['proxy']
+            self.request('检查更新',lambda:wb.check_update(proxy,self.stop))
+
+    def update_ready(self,result):
+        tag,newer,body=result
+        if not newer:
+            self.say(f'当前 {wb.VERSION}，最新正式版 {tag}，无需更新')
+            return
+        dialog=QMessageBox(self)
+        dialog.setTextFormat(Qt.PlainText)
+        dialog.setWindowTitle('发现新版本')
+        dialog.setText(f'下载并校验 {tag} ？\n\n{body[:650]}')
+        dialog.setStandardButtons(QMessageBox.Yes|QMessageBox.No)
+        if dialog.exec()==QMessageBox.Yes:
+            proxy=self.options['proxy']
+            self.request('下载更新',lambda:wb.get_asset(tag,self.portable,proxy,self.stop,self.root/'Updates'))
+
+    def mode_changed(self):
+        self.live.clear()
+        self.node_rows.clear()
+        self.exit_filter.clear()
+        if not self.node_mode.currentIndex():self.preview()
+        else:self.refresh_nodes()
+
+    def preview(self):
+        if self.worker:return self.say('任务结束后可刷新入口')
+        self.node_mode.blockSignals(True)
+        self.node_mode.setCurrentIndex(0)
+        self.node_mode.blockSignals(False)
+        self.live.clear()
+        self.node_rows={a:[a,c,ms,'—','—','—','待检测',''] for a,c,_,ms in
+                       (self.results.chosen() or self.results.items.rows)}
+        self.exit_filter.clear()
+        self.refresh_nodes()
+        if self.stack.currentIndex()!=2:self.goto(2)
+        self.say(f'带入 {len(self.node_rows)} 个入口 · 请粘贴一条模板')
+
+    def refresh_nodes(self):
+        query=self.exit_filter.text().strip().lower()
+        self.nodes_table.show_rows(r for r in self.node_rows.values() if query in str(r[:7]).lower())
+
+    def details(self):
+        selected=self.nodes_table.chosen()
+        self.detail.setText(selected[0][7] if selected else '选择记录查看服务响应。网络可达不代表服务已解锁。')
+
+    def node_file(self):
+        if self.worker:return
+        path=QFileDialog.getOpenFileName(self,'选择节点文件','','UTF-8 (*.txt *.b64 *.base64)')[0]
+        if not path:return
+        try:
+            with open(path,encoding='utf-8-sig') as f:lines=node_formats.links_from(f.read(2000001))
+            if not lines:raise ValueError()
+        except (OSError,ValueError):
+            return self.say('文件无效，请选择 UTF-8 分享链接或 Base64 正文')
+        self.node_mode.setCurrentIndex(1)
+        self.input.setPlainText(chr(10).join(lines))
+        self.say(f'已导入 {len(lines)} 条，请开始检测')
+
+    def run_nodes(self):
+        if self.worker or not self.save():return
+        exe=self.options['core']
+        items=[]
+        originals={}
+        try:
+            text=self.input.toPlainText()
+            if self.node_mode.currentIndex():
+                for n,line in enumerate(node_formats.links_from(text),1):
+                    try:
+                        out,_,kind,host,port=node_formats.convert(line)
+                        key=f'#{n} {kind} {host}:{port}'
+                        originals[key]=line
+                    except node_formats.Invalid as exc:
+                        key=f'#{n} 格式错误'
+                        out={'invalid':str(exc)}
+                    items.append((key,out))
+            else:
+                template=node_formats.single(text)
+                for a,c,*_ in self.nodes_table.chosen() or self.nodes_table.items.rows:
+                    out,link,*_=node_formats.convert(template,a,c)
+                    originals[a]=link
+                    items.append((a,out))
+            if not items:raise ValueError('请提供节点或刷新优选入口')
+            if any('protocol' in o for _,o in items) and not Path(exe).is_file():
+                raise ValueError('请在设置中选择可信的 Xray 内核')
+        except ValueError as e:return self.say(e)
+        if self.node_mode.currentIndex():
+            self.node_rows.clear()
+            self.live.clear()
+        for key,_ in items:
+            r=self.node_rows.get(key,[key,'—','—'])
+            self.node_rows[key]=r[:3]+['—','—','—','排队中','']
+        self.live.update(originals)
+        self.exit_filter.clear()
+        self.refresh_nodes()
+        names=list(node_engine.SERVICES)
+        services=set([[],names[1:6],names[6:],names][self.service.currentIndex()])
+        class Events:
+            def put(_,event):
+                if event[0]!='done':self.messages.put(('node',event))
+        self.request('节点检测',lambda:node_engine.run(items,exe,services,self.stop,Events()))
+
+    def copy_nodes(self):
+        rows=self.nodes_table.chosen() or self.nodes_table.items.rows
+        values=[self.live[r[0]] for r in rows if r[6]=='成功' and r[0] in self.live]
+        if not values:return self.say('当前范围没有成功节点')
+        QApplication.clipboard().setText('\n'.join(values))
+        self.say(f'已复制 {len(values)} 条，请在 v2rayN 按 Ctrl+V，导入后清理剪贴板')
+
+    def request(self,kind,fn):
+        if self.worker:return self.say('已有任务运行中')
+        self.stop.clear()
+        self.network.setEnabled(False)
+        self.area.setEnabled(False)
+        self.host.setEnabled(False)
+        self.node_mode.setEnabled(False)
+        self.cancel.setEnabled(True)
+        self.progress.setRange(0,0)
+        self.say(kind+'中…')
+        self.attempted=0
+        def run():
+            try:
+                result=fn()
+                self.messages.put(('finish',(kind,result,None)))
+            except Exception as e:
+                self.messages.put(('finish',(kind,None,'任务已停止' if self.stop.is_set() else str(e) or type(e).__name__)))
+        self.worker=launch(run)
+
+    def poll(self):
+        dirty=False
+        for _ in range(500):
+            try:k,v=self.messages.get_nowait()
+            except queue.Empty:break
+            if k=='status':self.say(v)
+            elif k=='begin':self.progress.setRange(0,v)
+            elif k in ('row','failed'):
+                self.attempted+=1
+                self.progress.setValue(self.attempted)
+            elif k=='batch':
+                self.reload()
+                self.say(v)
+            elif k=='node':
+                event,data=v
+                if event=='running':
+                    for a in data:self.node_rows[a][6]='检测中'
+                elif event=='row':
+                    a,ip,cc,org,ms,err,*services=data
+                    msg=err or '   '.join([org]+[f'{n} {s}' for n,s in zip(node_engine.SERVICES,services) if s!='未测'])
+                    self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',msg]
+                elif event=='error':self.say(data)
+                dirty=True
+            elif k=='finish':
+                kind,result,error=v
+                self.worker=None
+                self.network.setEnabled(True)
+                self.area.setEnabled(True)
+                self.host.setEnabled(True)
+                self.node_mode.setEnabled(True)
+                self.cancel.setEnabled(False)
+                self.progress.setRange(0,100)
+                self.progress.setValue(0 if error or self.stop.is_set() else 100)
+                if kind=='节点检测':
+                    for r in self.node_rows.values():
+                        if r[6] in ('检测中','排队中'):r[6]='已停止' if self.stop.is_set() else '未完成'
+                    dirty=True
+                    self.say('已停止' if self.stop.is_set() else '节点检测结束')
+                if error:self.say(error)
+                elif kind=='检查更新':self.update_ready(result)
+                elif kind=='下载更新':
+                    self.say('校验通过，请手动运行安装程序或解压至新目录')
+                    QDesktopServices.openUrl(QUrl.fromLocalFile(str(result.parent)))
+                elif kind in ('迁移','备份'):
+                    self.reload()
+                    self.say(result)
+        if dirty:self.refresh_nodes()
+
+    def closeEvent(self,event):
+        if self.worker:
+            self.stop.set()
+            self.say('正在停止，请等待任务退出后再次关闭')
+            event.ignore()
+        else:
+            self.save()
+            event.accept()
+
+if __name__=='__main__':
+    app=QApplication(sys.argv)
+    app.setStyle('Fusion')
+    window=Window()
+    window.show()
+    if '--self-test' in sys.argv:QTimer.singleShot(300,app.quit)
+    sys.exit(app.exec())
+

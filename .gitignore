@@ -11,3 +11,10 @@ node-history/
 *.csv
 *.txt
 !bundled-v?.txt
+
+Data/
+*.sqlite3*
+*.part
+*.db
+bin/
+!requirements.txt

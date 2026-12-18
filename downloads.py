@@ -100,7 +100,7 @@ def official(count,version,port,proxy,stop):
             nets=networks(cache.read_text('utf8'),version)
         except (ValueError,OSError):
             try:
-                nets=networks((ROOT/f'bundled-v{version}.txt').read_text('utf8'),version)
+                nets=networks((Path(__file__).resolve().parent/f'bundled-v{version}.txt').read_text('utf8'),version)
             except (ValueError,OSError):
                 raise ValueError(f'{exc}，无有效本地缓存') from exc
             note='使用内置快照 2026-12-17'

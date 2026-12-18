@@ -1,3 +1,29 @@
+# CF Toolbox v1.1.0-alpha.2
+
+Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录试用。[下载预览版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0-alpha.2) · [稳定版](https://github.com/benze4706/CF-Toolbox/releases/latest)
+
+## 运行与安装
+
+1. 推荐使用 **Setup-x64.exe**。按向导选择安装路径、桌面与开始菜单快捷方式。仅安装给当前用户，设置和历史保存在 %LOCALAPPDATA%\CF-Toolbox。升级前退出程序并备份数据，已注册的预览版请沿用原目录。
+2. 在 Windows 设置 → 应用 → 已安装的应用中找到 CF Toolbox Preview，或运行安装目录中的 uninstall\unins000.exe。默认保留历史和设置。明确选择清理才会删除已知的数据文件。此目录可能与其他预览版共享。静默卸载保留数据。
+3. 便携版完整解压到可写目录后双击 **CF-Toolbox.exe**。数据保存在同目录 Data 文件夹。便携版无需注册或卸载，更新前请备份 Data。
+4. 使用「历史记录 → 导入 v1.0」，选择旧程序目录或 results。只迁移候选与测速批次，保留原文件。未标注网络的批次归入“默认网络”。原有节点检测历史、模板、数据源配置和代理设置不会自动迁移。历史列表可选择其他网络的批次后点「打开选中批次」。
+5. 在「优选测速」填写自己的域名。右上角网络档案可手动输入，按回车切换。候选池非空时一键优选复用当前候选，不重复拉取。要使用全新候选，可切换到新的网络档案。
+6. 在结果中选中入口或筛选后点「带入节点检测」。粘贴一条模板，确认 IP、端口和入口后开始。独立节点模式支持批量链接、文件及 Base64 正文。内核未随包分发，在设置中选择自己信任的 Xray 程序。Mihomo 位置见下方兼容说明。
+7. 右上角「检查更新」会使用下载代理查阅 GitHub 最新稳定版。发现更高版本后由用户决定是否下载，核对同名文件的 GitHub SHA-256 后打开目录。此阶段需要手动安装或解压，安装器会尝试在安装失败时恢复被覆盖的文件，无法保障断电恢复或安装完成后降级。当前正式版 v1.0 不提供此按钮，首次升级需下载预览包。
+
+**兼容入口**　start.bat 保留 v1.0 界面和原有工具，数据仍在其运行目录，和新界面不共用会话。新界面尚未移植全部数据中心工具、节点历史和多层筛选。请保管好包含 IP 或配置的文件，勿上传个人运行目录。
+
+## 源码与验证
+
+源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。测试执行 python test_desktop.py。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
+
+准备干净的 v1.0 Windows x64 runtime 以及 PySide6-Essentials 6.8.3 和 shiboken6 6.8.3 的 win_amd64 轮子，执行 python build_preview.py runtime wheels。在 Windows 使用 Inno Setup 6 编译 preview.iss，编译之前请确保 dist/staging 为刚生成的原始目录。源码包含许可证说明及校验值，参见 THIRD_PARTY.md。旧版 build.py 仅用于 v1.0。
+
+---
+
+## 以下为 v1.0 兼容界面说明
+
 # CF Toolbox v1.0
 
 **在自己的网络上找到可用的 Cloudflare 入口，再用自己的节点验证整条线路。**
