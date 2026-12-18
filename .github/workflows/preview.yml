@@ -48,7 +48,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           trap { Write-Host "::error title=Installer verification::$($_.Exception.Message)"; exit 1 }
-          $target = Join-Path $env:RUNNER_TEMP '试装 正式版'
+          $target = Join-Path $env:RUNNER_TEMP 'release-install-test'
           $setup = (Resolve-Path dist/*-Setup-x64.exe).Path
           function RunChecked($file,$options) {
             $proc = Start-Process -FilePath $file -ArgumentList $options -PassThru -Wait
