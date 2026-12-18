@@ -24,6 +24,7 @@ from tasks import launch
 PAGES = ['工作台','优选测速','节点检测','历史记录','数据管理','设置']
 AREAS = {'全球':'全球','亚洲':'亚洲','新加坡':'sg','香港':'hk','日本':'jp','韩国':'kr','台湾':'tw','美国':'us'}
 CITIES = json.loads((wb.BASE/'colo-cities.json').read_text('utf8'))
+ASSETS = Path(__file__).resolve().parent/'assets'
 IP_COLS = ['IP 与端口','实测入口','城市','HTTPS ms']
 PALETTES={
     False:dict(base='#f4f7fb',text='#193047',rail='#122c43',brand='#ffffff',muted='#688094',accent='#00796c',
@@ -53,6 +54,7 @@ QLabel#section {font-size:17px;font-weight:600;}
 QLabel#caption {color:$nav_text;font-size:13px;}
 QFrame#card {background:$card;border:1px solid $border;border-radius:12px;}
 QPushButton,QComboBox,QLineEdit,QSpinBox,QPlainTextEdit {background:$input;color:$text;border:1px solid $input_border;border-radius:7px;padding:7px 12px;min-height:20px;}
+QSpinBox {padding:7px 30px 7px 10px;}
 QPushButton:hover {background:$hover;}
 QPushButton:pressed {background:$pressed;}
 QPushButton:focus,QLineEdit:focus,QComboBox:focus,QSpinBox:focus,QPlainTextEdit:focus {border-color:$accent;}
@@ -64,6 +66,13 @@ QPushButton#primary {color:white;background:$primary;border-color:$primary;font-
 QPushButton#primary:hover {background:$primary_hover;}
 QPushButton#primary:pressed {background:$primary_pressed;}
 QPushButton#primary:disabled {color:$disabled_text;background:$disabled_bg;border-color:$border;}
+QLineEdit:disabled,QComboBox:disabled,QSpinBox:disabled,QPlainTextEdit:disabled {color:$disabled_text;background:$disabled_bg;border-color:$border;}
+QSpinBox::up-button {subcontrol-origin:border;subcontrol-position:top right;width:26px;margin:1px 1px 0 0;border:0;border-left:1px solid $input_border;border-top-right-radius:6px;background:transparent;}
+QSpinBox::down-button {subcontrol-origin:border;subcontrol-position:bottom right;width:26px;margin:0 1px 1px 0;border:0;border-left:1px solid $input_border;border-bottom-right-radius:6px;background:transparent;}
+QSpinBox::up-button:hover,QSpinBox::down-button:hover {background:$hover;}
+QSpinBox::up-button:pressed,QSpinBox::down-button:pressed {background:$pressed;}
+QSpinBox::up-arrow {image:url("$chevron_up");width:12px;height:12px;}
+QSpinBox::down-arrow {image:url("$chevron_down");width:12px;height:12px;}
 QTableView {border:1px solid $border;border-radius:9px;background:$table;alternate-background-color:$alt;selection-background-color:$sel_bg;selection-color:$sel_text;}
 QTableView::item {padding:0px 8px;}
 QTableView::item:hover {background:$row_hover;}
@@ -74,13 +83,26 @@ QProgressBar::chunk {background:$progress_chunk;border-radius:2px;}
 QMenu {background:$card;color:$text;padding:5px;}
 QMenu::item:selected {background:$sel_bg;color:$sel_text;}
 QComboBox::drop-down {border:0;width:28px;}
+QComboBox::down-arrow {image:url("$chevron_down");width:14px;height:14px;}
 QComboBox QAbstractItemView {background:$table;color:$text;selection-background-color:$sel_bg;selection-color:$sel_text;}
+QScrollBar:vertical {background:transparent;width:10px;margin:2px;}
+QScrollBar::handle:vertical {background:$input_border;border-radius:4px;min-height:28px;margin:0px 2px;}
+QScrollBar::handle:vertical:hover {background:$muted;}
+QScrollBar:horizontal {background:transparent;height:10px;margin:2px;}
+QScrollBar::handle:horizontal {background:$input_border;border-radius:4px;min-width:28px;margin:2px 0px;}
+QScrollBar::handle:horizontal:hover {background:$muted;}
+QScrollBar::add-line,QScrollBar::sub-line {width:0px;height:0px;background:transparent;}
+QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
 QToolTip {background:$card;color:$text;border:1px solid $border;}
 """)
 
 
 def style(dark=False):
-    return STYLE_TEMPLATE.substitute(PALETTES[bool(dark)])
+    values=dict(PALETTES[bool(dark)])
+    variant='dark' if dark else 'light'
+    values['chevron_down']=(ASSETS/f'chevron-down-{variant}.png').as_posix()
+    values['chevron_up']=(ASSETS/f'chevron-up-{variant}.png').as_posix()
+    return STYLE_TEMPLATE.substitute(values)
 
 def label(s, name=''):
     w=QLabel(str(s))
@@ -110,10 +132,12 @@ def combo(values):
     c.setCursor(Qt.PointingHandCursor)
     return c
 
-def spin(lo,hi,val):
+def spin(lo,hi,val,width=106):
     w=QSpinBox()
     w.setRange(lo,hi)
     w.setValue(val)
+    w.setFixedWidth(width)
+    w.setAlignment(Qt.AlignCenter)
     return w
 
 def card(box):
@@ -370,16 +394,24 @@ class Window(QMainWindow):
     def speed(self,box):
         self.host=QLineEdit(self.options['host'])
         self.host.setMinimumWidth(190)
+        self.host.setPlaceholderText('输入实际测试域名')
+        self.host.setToolTip('测速时作为 HTTPS Host / SNI，只填写域名。')
         self.area=combo(AREAS)
         self.area.setCurrentText(next((k for k,v in AREAS.items() if v==self.options['region']),'亚洲'))
-        self.workers=spin(1,100,self.options['workers'])
+        self.area.setToolTip('按实测入口地区筛选测速结果。')
+        self.workers=spin(1,100,self.options['workers'],88)
+        self.workers.setToolTip('并发测速数，允许 1 到 100。')
         form=card(box)
         row(form,label('测试域名'),self.host,label('目标地区'),self.area,label('并发'),self.workers,None,
             button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
-        self.count=spin(1,100000,500)
+        self.count=spin(1,100000,500,112)
+        self.count.setToolTip('官方抽样生成的候选数量。')
         self.version=combo(['IPv4','IPv6'])
-        self.port=spin(1,65535,443)
-        row(form,self.version,self.count,label('端口'),self.port,button('官方抽样',lambda:self.start('官方随机')),
+        self.version.setToolTip('选择 IPv4 或 IPv6 官方号段。')
+        self.port=spin(1,65535,443,112)
+        self.port.setToolTip('抽样候选使用的端口，HTTPS 通常为 443。')
+        row(form,label('协议'),self.version,label('抽样数量'),self.count,label('端口'),self.port,
+            button('官方抽样',lambda:self.start('官方随机')),
             None,button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
         self.search=QLineEdit()
         self.search.setPlaceholderText('搜索 IP、COLO 或城市')

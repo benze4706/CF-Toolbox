@@ -1,6 +1,6 @@
-# CF Toolbox v1.1.0-alpha.4
+# CF Toolbox v1.1.0-alpha.5
 
-Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录试用。[下载预览版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0-alpha.4) · [稳定版](https://github.com/benze4706/CF-Toolbox/releases/latest)
+Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录试用。[下载预览版](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.0-alpha.5) · [稳定版](https://github.com/benze4706/CF-Toolbox/releases/latest)
 
 ## 运行与安装
 
@@ -12,11 +12,11 @@ Windows x64 预览版，尚未数字签名。建议保留 v1.0，先在新目录
 6. 在结果中选中入口或筛选后点「带入节点检测」。粘贴一条模板，确认 IP、端口和入口后开始。独立节点模式支持批量链接、文件及 Base64 正文。内核未随包分发，在设置中选择自己信任的 Xray 程序。Mihomo 位置见下方兼容说明。
 7. 设置页可选择「稳定版」或「预览版」更新通道；预览构建默认跟随预览通道。右上角「检查更新」使用下载代理读取 GitHub 发行信息，发现更高版本后由用户决定是否下载，核对同名文件的 GitHub SHA-256 后打开目录。设置页也支持按需下载并校验 Xray，以及回滚到已验证的 `xray.previous.exe`。此阶段需要手动安装或解压，安装器会尝试在安装失败时恢复被覆盖的文件，无法保障断电恢复或安装完成后降级。
 
-**兼容入口**　start.bat 保留 v1.0 界面和原有工具，数据仍在其运行目录，和新界面不共用会话。新界面已加入深色主题、节点检测历史、更新通道、配置与历史数据库损坏隔离、Xray 回滚，并完善了导航、按钮状态、空列表引导、搜索和空闲任务提示。尚未移植全部数据中心工具和多层筛选。请保管好包含 IP 或配置的文件，勿上传个人运行目录。
+**兼容入口**　start.bat 保留 v1.0 界面和原有工具，数据仍在其运行目录，和新界面不共用会话。新界面已加入深色主题、节点检测历史、更新通道、配置与历史数据库损坏隔离、Xray 回滚，并完善了导航、按钮状态、空列表引导、搜索、数字与下拉控件、滚动条和空闲任务提示。尚未移植全部数据中心工具和多层筛选。请保管好包含 IP 或配置的文件，勿上传个人运行目录。
 
 ## 源码与验证
 
-源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 21 项覆盖界面交互、按钮状态、安装、更新、节点历史和配置/数据库恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
+源码模式使用 Python 3.12（含 Tk），执行 python -m pip install -r requirements.txt 与 python desktop.py。Windows 下执行 python -m unittest -v test_desktop，当前 22 项覆盖界面交互、控件资源、按钮状态、安装、更新、节点历史和配置/数据库恢复。Linux 无显示器时使用 Qt offscreen。旧版脚本需要 Tk 图形环境，regression.py 另需 cryptography。测试证据见 TEST_PLAN.md。
 
 准备干净的 v1.0 Windows x64 runtime 以及 PySide6-Essentials 6.8.3 和 shiboken6 6.8.3 的 win_amd64 轮子，执行 python build_preview.py runtime wheels。在 Windows 使用 Inno Setup 6 编译 preview.iss，编译之前请确保 dist/staging 为刚生成的原始目录。源码包含许可证说明及校验值，参见 THIRD_PARTY.md。旧版 build.py 仅用于 v1.0。
 

@@ -187,18 +187,18 @@ class Preview(unittest.TestCase):
         stop=threading.Event()
         releases=[
             dict(tag_name='v1.0.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.1.0-alpha.4',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.1.0-alpha.5',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.1.0-alpha.5',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.1.0-alpha.6',prerelease=True,draft=False,body='new'),
             dict(tag_name='v1.1.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.1.0-alpha.5',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.1.0-alpha.6',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.1.0-alpha.5'
+        tag='v1.1.0-alpha.6'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -355,6 +355,26 @@ class Preview(unittest.TestCase):
         self.assertEqual(w.status.text(),'保持状态')
         self.assertTrue(w.save())
         self.assertEqual(w.status.text(),'设置已保存')
+
+    def test_control_assets_and_speed_labels(self):
+        w=self.w
+        assets=Path(d.__file__).resolve().parent/'assets'
+        for name in ('chevron-down-light.png','chevron-up-light.png',
+                     'chevron-down-dark.png','chevron-up-dark.png'):
+            self.assertTrue((assets/name).is_file(),name)
+        self.assertIn('chevron-down-light.png',w.styleSheet())
+        self.assertIn('chevron-up-light.png',w.styleSheet())
+        self.assertIn('QSpinBox::up-arrow',w.styleSheet())
+        labels=[item.text() for item in w.findChildren(d.QLabel)]
+        for text in ('协议','抽样数量','端口','并发'):
+            self.assertIn(text,labels)
+        self.assertEqual((w.version.currentText(),w.count.value(),w.port.value(),w.workers.value()),
+                         ('IPv4',500,443,50))
+        self.assertLessEqual(w.workers.width(),90)
+        self.assertLessEqual(w.port.width(),112)
+        w.theme.setCurrentIndex(1)
+        self.assertTrue(w.save(True))
+        self.assertIn('chevron-down-dark.png',w.styleSheet())
 
     def test_screens(self):
         self.run_job('一键优选')

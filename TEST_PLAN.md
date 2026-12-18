@@ -1,3 +1,9 @@
+# v1.1.0-alpha.5
+
+Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，22 项全部通过。新增检查：四套浅色/深色上下/下拉箭头资源存在，样式表按主题引用正确图标和数字框上下箭头规则；优选测速页包含「协议」「抽样数量」「端口」「并发」标签，IPv4、500、443、50 默认值和控件宽度正确。
+
+离屏截图复核优选测速页：协议与抽样数量标签清晰排列，数字框右侧显示自绘上下箭头，下拉框显示配套箭头，控件宽度和间距一致。`build_preview.py` 成功生成 `CF-Toolbox-v1.1.0-alpha.5-Windows-x64.zip`，清单包含四套主题箭头资源；打包运行库执行 `desktop.py --self-test` 退出码 0。中文实际字形、DPI 缩放、点击热区和高对比度主题仍需 Windows 实机复核；其余模拟与旧版测试证据沿用 alpha.4。
+
 # v1.1.0-alpha.4
 
 Windows x64 使用打包运行库 Python 3.12.14、PySide6-Essentials 6.8.3 和离线 `qoffscreen.dll` 执行 `python -m unittest -v test_desktop`，21 项全部通过。新增检查：设置导航与主导航连续排列、空闲时停止按钮和进度条隐藏、未选择历史时主按钮禁用、选择后启用、筛选无结果空状态、任务运行时控制按钮出现并在结束后隐藏、自动保存静默和显式保存提示。
