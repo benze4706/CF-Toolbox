@@ -1,7 +1,7 @@
 import ipaddress, socket, ssl, http.client, json, time, subprocess, re, secrets
 from contextlib import ExitStack, contextmanager
 from urllib.parse import urlsplit, urljoin
-from tasks import bounded, guard
+from tasks import bounded, guard, TaskStop
 import unlock_checks
 
 SERVICE_URLS={'Google':'https://www.google.com/','ChatGPT':'https://chatgpt.com/','Claude':'https://claude.ai/',
@@ -217,8 +217,11 @@ def alternate(exe,proxy,stop):
 def run(items,exe,services,stop,events):
     def fail(label,reason):
         events.put(('row',[label,'','','','',reason]+['未测']*len(SERVICES)))
-    def process(batch):
+    def checkpoint():
+        if isinstance(stop,TaskStop):stop.checkpoint()
         guard(stop)
+    def process(batch):
+        checkpoint()
         events.put(('running',[label for label,_ in batch]))
         try:
             with channels(exe,batch,stop) as ports:
@@ -237,7 +240,7 @@ def run(items,exe,services,stop,events):
     try:
         pending=[]
         for label,out in items:
-            guard(stop)
+            checkpoint()
             if 'invalid' in out:
                 fail(label,out['invalid'])
             elif 'mihomo' in out:

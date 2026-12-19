@@ -15,3 +15,5 @@ The broader unlock-status taxonomy was informed by oneclickvirt/UnlockTests at c
 Version 1.1.1 adds no third-party dependencies. Release screenshots show CF Toolbox with simulated results.
 
 Version 1.1.2 uses the existing Qt and Python dependencies for source import. No new dependencies are bundled.
+
+Version 1.1.3 uses Python standard library threads and the existing Qt runtime. No new runtime dependencies are included.

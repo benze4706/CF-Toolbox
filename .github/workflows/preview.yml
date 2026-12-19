@@ -67,7 +67,7 @@ jobs:
           $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
           RunChecked $setup $installArgs
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.2') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.1.3') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
           $startLink = Join-Path $programs 'CF Toolbox\CF Toolbox.lnk'
@@ -84,13 +84,13 @@ jobs:
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
       - name: Package source and checksums
         run: |
-          git archive --format=zip --prefix=CF-Toolbox-v1.1.2/ -o dist/CF-Toolbox-v1.1.2-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.1.3/ -o dist/CF-Toolbox-v1.1.3-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.2-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.1.3-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: dist/CF-Toolbox-v1.1.2-*
+          path: dist/CF-Toolbox-v1.1.3-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -105,35 +105,33 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.1.2"
-          title="CF Toolbox v1.1.2 · Windows 正式版"
+          tag="v1.1.3"
+          title="CF Toolbox v1.1.3 · Windows 正式版"
           cat > notes.md <<EOF
           **Windows x64** · 推荐下载 **Setup-x64.exe**，免安装请选择 **Windows-x64.zip**。内置 Xray-core v26.11.9，安装包未签名。升级前请退出程序并备份数据。
 
           ### 本次更新
-          - 「仅拉取」和「一键优选」统一放在优选测速页。工作台保留网络概览、测速入口和复测前十。
-          - 数据管理支持批量粘贴 URL 或读取 UTF-8 TXT，可选择分组、启停及移除自定义来源。重复地址保留原设置。
-          - 合并测速进度刷新，在后台整理候选和测速结果。搜索时复用已生成的表格，任务结束后省去重复读取。
+          - 拉取、优选测速、复测和节点检测支持暂停、继续和停止。任务运行时仍可切页、搜索和查看详情。
+          - 5000 行及以上的列表在后台排序和筛选。连续输入时只显示最新搜索结果。
+          - 节点表按需刷新，支持拖动列宽，检测过程中保留仍可见的选中项。历史搜索复用已加载的记录。
 
-          ### 如何添加来源
-          **数据管理 → 导入 URL 源 → 选择分组 → 保存来源**，然后到「优选测速」选择匹配的目标地区并点「仅拉取」。已有候选时，「一键优选」会复用候选池。
-
-          每行填写一个提供 IP 列表的公开 HTTP(S) 地址。请勿填写私密订阅、账号凭据或带查询参数的地址。
+          ### 暂停与继续
+          点击「暂停」后，已发出的请求或当前节点批次会先完成。显示「已暂停」后，点击「继续」处理剩余项目。最后一批已全部派发时，任务可能直接完成。暂停仅在本次运行中有效，退出后无法续测。
 
           ### 界面预览
-          以下截图使用示例数据。
+          以下截图使用模拟数据。
 
-          **数据管理**
+          **优选测速 · 暂停与继续**
 
-          ![社区数据源管理](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/sources.png)
+          ![暂停测速](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.3/pause.png)
 
-          **批量导入 URL 源**
+          **节点检测 · 组合筛选**
 
-          ![批量导入地址和选择分组](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/import.png)
+          ![筛选节点](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.3/nodes.png)
 
-          **工作台**
+          **工作台 · 网络概览**
 
-          ![网络概览与前往优选测速](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.2/home.png)
+          ![工作台](https://raw.githubusercontent.com/$GH_REPO/$GITHUB_SHA/docs/v1.1.3/home.png)
           EOF
           if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
             gh release upload "$tag" CF-Toolbox-* --clobber --repo "$GH_REPO"

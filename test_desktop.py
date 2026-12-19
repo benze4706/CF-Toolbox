@@ -46,6 +46,13 @@ class Preview(unittest.TestCase):
             self.assertLess(time.monotonic(),end)
         app.processEvents()
 
+    def wait_tables(self,*tables):
+        end=time.monotonic()+6
+        while any(table.items.pending for table in tables):
+            app.processEvents()
+            time.sleep(.005)
+            self.assertLess(time.monotonic(),end)
+
     def run_job(self,mode):
         self.w.start(mode)
         self.wait()
@@ -121,6 +128,7 @@ class Preview(unittest.TestCase):
             for i in range(10000):
                 key=f'192.0.2.1:{i+1}'
                 batch.tags[key]={'本地'}
+                if i%20==0:emit('status',str(i))
                 if i%2:emit('failed',(key,'timeout'))
                 else:
                     batch.rows.append((key,'HKG',i))
@@ -139,6 +147,7 @@ class Preview(unittest.TestCase):
         with patch.object(d,'candidate_rows',side_effect=AssertionError),patch.object(d,'iprows',side_effect=AssertionError):
             w.lookup.setText(':10000')
             w.search.setText(':9999')
+            self.wait_tables(w.pool,w.results)
             self.assertEqual(len(w.pool.items.rows),1)
             self.assertEqual(len(w.results.items.rows),1)
 
@@ -256,6 +265,242 @@ class Preview(unittest.TestCase):
         self.w.start('一键优选')
         self.assertFalse(self.fetch.called)
         self.assertIsNone(self.w.worker)
+
+    def test_speed_pause_resume_no_repeats(self):
+        w=self.w
+        self.run_job('拉取')
+        w.workers.setValue(1)
+        entered=threading.Event()
+        release=threading.Event()
+        seen=[]
+        def measure(ip,*args):
+            seen.append(ip)
+            entered.set()
+            release.wait(3)
+            return ip,'HKG',23
+        with patch.object(probe,'measure',side_effect=measure):
+            try:
+                w.start('一键优选')
+                self.assertTrue(entered.wait(3))
+                self.assertTrue(w.pause.isVisible())
+                w.pause.click()
+                self.assertFalse(w.stop.paused.is_set())
+                release.set()
+                self.assertTrue(w.stop.paused.wait(3))
+                w.poll()
+                self.assertIn('已暂停',w.status.text())
+                self.assertEqual(len(seen),1)
+                w.pause.click()
+                self.wait()
+            finally:
+                release.set()
+                if w.worker:w.stop.set();self.wait()
+        self.assertEqual(len(seen),2)
+        self.assertEqual(set(seen),set(w.batch.tags))
+        self.assertEqual(len(w.last.rows),2)
+        self.assertFalse(w.pause.isVisible())
+
+    def test_stop_during_pause_keeps_speed_results(self):
+        w=self.w
+        self.run_job('拉取')
+        w.workers.setValue(1)
+        def measure(ip,*args):
+            w.stop.ready.clear()
+            return ip,'HKG',11
+        with patch.object(probe,'measure',side_effect=measure):
+            w.start('一键优选')
+            try:
+                self.assertTrue(w.stop.paused.wait(3))
+                w.cancel.click()
+            finally:
+                w.stop.set()
+                self.wait()
+        self.assertTrue(w.batch.meta['cancelled'])
+        self.assertEqual(len(w.last.rows),1)
+        self.assertTrue(w.stop.ready.is_set())
+        self.run_job('一键优选')
+        self.assertEqual(len(w.last.rows),2)
+
+    def test_node_pause_at_batch_boundary(self):
+        from contextlib import contextmanager
+        stop=d.TaskStop()
+        events=d.queue.Queue()
+        batches=[]
+        items=[(str(i),{}) for i in range(11)]
+        @contextmanager
+        def channels(exe,batch,stop):
+            batches.append(len(batch))
+            yield range(len(batch))
+            if len(batches)==1:stop.ready.clear()
+        with patch.object(d.node_engine,'channels',channels),patch.object(d.node_engine,'check',side_effect=lambda item,*args:item[0]):
+            worker=d.launch(d.node_engine.run,items,'',set(),stop,events)
+            try:
+                self.assertTrue(stop.paused.wait(3))
+                self.assertEqual(batches,[10])
+                stop.ready.set()
+                worker.join(3)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(batches,[10,1])
+                rows=[]
+                while not events.empty():
+                    kind,value=events.get_nowait()
+                    if kind=='row':rows.append(value)
+                self.assertCountEqual(rows,[str(i) for i in range(11)])
+            finally:
+                stop.set()
+                worker.join(3)
+
+    def test_pause_drains_parallel_requests(self):
+        from tasks import bounded
+        stop=d.TaskStop()
+        release=threading.Event()
+        started=d.queue.Queue()
+        results=[]
+        def fetch(i):
+            started.put(i)
+            release.wait(3)
+            return i
+        def run():
+            for i,job in bounded(range(6),fetch,2,stop,pausable=True):
+                results.append(job.result())
+        worker=d.launch(run)
+        try:
+            self.assertCountEqual([started.get(timeout=3) for _ in range(2)],[0,1])
+            stop.ready.clear()
+            release.set()
+            self.assertTrue(stop.paused.wait(3))
+            self.assertCountEqual(results,[0,1])
+            self.assertTrue(started.empty())
+            stop.ready.set()
+            worker.join(3)
+            self.assertCountEqual(results,range(6))
+        finally:
+            release.set()
+            stop.set()
+            worker.join(3)
+
+    def test_background_sort_discards_stale_results(self):
+        w=self.w
+        table=w.results
+        rows=[(str(i),'HKG','HK',i) for i in range(10000)]
+        table.show_rows(rows)
+        table.selectRow(15)
+        entered=threading.Event()
+        release=threading.Event()
+        old=d.prepare_rows
+        def slow(source,order,title,predicate):
+            if order==(3,False):
+                entered.set()
+                release.wait(3)
+            return old(source,order,title,predicate)
+        with patch.object(d,'prepare_rows',side_effect=slow):
+            try:
+                table.items.sort(3,d.Qt.AscendingOrder)
+                table.items.process_table()
+                self.assertTrue(entered.wait(2))
+                self.assertTrue(table.items.pending)
+                table.items.sort(3,d.Qt.DescendingOrder)
+                self.wait_tables(table)
+                self.assertEqual(table.items.rows[0][-1],9999)
+                self.assertEqual(table.chosen(),[rows[15]])
+            finally:
+                release.set()
+        table.show_rows(rows,lambda row:row[0]=='old')
+        table.show_rows(rows,lambda row:row[0]=='5')
+        self.wait_tables(table)
+        self.assertEqual(table.items.rows,[rows[5]])
+
+    def test_large_node_filter_gets_latest_results(self):
+        w=self.w
+        w.node_rows={str(i):[str(i),'—','—','—','—','—','排队中','—','',''] for i in range(10000)}
+        w.refresh_nodes()
+        w.set_status_filter('检测中')
+        w.messages.put(('node',('running',['15','25'])))
+        w.poll()
+        self.wait_tables(w.nodes_table)
+        self.assertEqual([r[0] for r in w.nodes_table.items.rows],['15','25'])
+        self.assertEqual(w.node_count.text(),'2 / 10000')
+
+    def test_busy_stop_and_recovery(self):
+        w=self.w
+        release=threading.Event()
+        try:
+            w.request('拉取',lambda:release.wait(5))
+            self.assertTrue(all(not c.isEnabled() for c in w.task_controls))
+            w.goto(4)
+            self.assertTrue(w.lookup.isEnabled())
+            w.cancel.click()
+            self.assertTrue(w.stop.is_set())
+            self.assertFalse(w.cancel.isEnabled())
+            w.messages.put(('status','late progress'))
+            w.poll()
+            self.assertIn('正在停止',w.status.text())
+        finally:
+            release.set()
+            self.wait()
+        self.assertIn('已停止',w.status.text())
+        self.assertTrue(all(c.isEnabled() for c in w.task_controls))
+        self.assertFalse(w.cancel.isVisible())
+        self.run_job('拉取')
+        self.assertFalse(w.stop.is_set())
+        self.assertEqual(len(w.batch.tags),2)
+
+    def test_history_search_uses_snapshot(self):
+        w=self.w
+        self.run_job('拉取')
+        with patch.object(w.db,'history',side_effect=AssertionError),patch.object(w.db,'node_history',side_effect=AssertionError):
+            w.history_search.setText('默认网络')
+            w.history_kind.setCurrentIndex(2)
+            self.assertFalse(w.timeline.items.rows)
+            w.history_kind.setCurrentIndex(1)
+            self.assertEqual(len(w.timeline.items.rows),1)
+        self.run_job('拉取')
+        self.assertEqual(len(w.timeline.items.rows),2)
+
+    def test_large_node_table_incremental_updates(self):
+        w=self.w
+        w.node_rows={str(i):[str(i),'—','—','—','—','—','排队中','—','',''] for i in range(10000)}
+        w.refresh_nodes()
+        table=w.nodes_table
+        header=table.horizontalHeader()
+        header.resizeSection(3,180)
+        table.selectRow(55)
+        changes=[]
+        resets=[]
+        table.items.dataChanged.connect(lambda a,b,*_:changes.append((a.row(),b.row())))
+        table.items.modelReset.connect(lambda:resets.append(True))
+        w.messages.put(('node',('running',['54','55','56','9000'])))
+        w.poll()
+        self.assertEqual(changes,[(54,56),(9000,9000)])
+        self.assertFalse(resets)
+        self.assertEqual(header.sectionSize(3),180)
+        self.assertEqual(table.chosen()[0][0],'55')
+        table.items.sort(0,d.Qt.DescendingOrder)
+        self.wait_tables(table)
+        w.messages.put(('node',('running',['99'])))
+        w.poll()
+        self.assertEqual(table.items.rows[changes[-1][0]][0],'99')
+
+    def test_node_progress_keeps_visible_selection(self):
+        w=self.w
+        w.node_rows={k:[k,'—','—','—','—','—','排队中','—','',''] for k in ('A','B','C')}
+        w.refresh_nodes()
+        w.set_status_filter('排队中')
+        w.nodes_table.selectRow(1)
+        w.messages.put(('node',('running',['A'])))
+        w.poll()
+        self.assertEqual([r[0] for r in w.nodes_table.chosen()],['B'])
+        w.messages.put(('node',('running',['B'])))
+        w.poll()
+        self.assertFalse(w.nodes_table.chosen())
+        self.assertFalse(w.node_detail_button.isEnabled())
+        w.clear_node_filters()
+        w.nodes_table.items.sort(5,d.Qt.AscendingOrder)
+        w.nodes_table.selectRow(1)
+        w.node_rows['C'][5]=20
+        w.update_node_rows({'C'})
+        self.assertEqual(w.nodes_table.items.rows[0][0],'C')
+        self.assertEqual(w.nodes_table.chosen()[0][0],'B')
 
     def test_cancel(self):
         with patch.object(d.downloads,'fetch',side_effect=lambda u,p,s:(s.wait(.2),[])):
@@ -568,7 +813,7 @@ class Preview(unittest.TestCase):
         self.assertLess(settings_button.y()-data_button.y(),80)
         self.assertFalse(w.cancel.isVisible())
         self.assertFalse(w.progress.isVisible())
-        self.assertEqual(w.channel.currentText(),'稳定版')
+        self.assertEqual(w.channel.currentText(),'预览版' if wb.is_prerelease(wb.VERSION) else '稳定版')
         self.assertFalse(w.open_history_button.isEnabled())
         self.assertEqual(w.timeline.empty_title,'还没有历史记录')
 

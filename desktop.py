@@ -5,13 +5,13 @@ import queue
 import sqlite3
 import re
 import sys
-import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
 from string import Template
-from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex
+from PySide6.QtCore import Qt, QSignalBlocker, QTimer, QUrl, QRect, QAbstractTableModel, QModelIndex, QItemSelection, QItemSelectionModel
 from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut, QPainter, QColor, QPen, QFont, QIcon
 from PySide6.QtWidgets import (
     QApplication,QWidget,QMainWindow,QVBoxLayout,QHBoxLayout,QLabel,QFrame,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions, unlock_checks
 import settings as cfg
 import workbench as wb
-from tasks import launch
+from tasks import launch, TaskStop
 
 PAGES = ['工作台','优选测速','节点检测','历史记录','数据管理','设置']
 AREAS = {'全球':'全球','亚洲':'亚洲','新加坡':'sg','香港':'hk','日本':'jp','韩国':'kr','台湾':'tw','美国':'us'}
@@ -158,12 +158,43 @@ def card(box):
     box.addWidget(frame)
     return layout
 
+TABLE_WORKERS=ThreadPoolExecutor(max_workers=2,thread_name_prefix='table')
+ASYNC_ROWS=5000
+
+
+def prepare_rows(rows,order,title,predicate):
+    """Worker-side sorting/filtering. Never access Qt widgets here."""
+    result=list(filter(predicate,rows)) if predicate else list(rows)
+    if not order:return result
+    i,descending=order
+    def key(r):
+        value=r[i]
+        return (0,value) if isinstance(value,(float,int)) else (1,str(value))
+    if title=='评分' or title.endswith(' ms'):
+        def numeric(r):
+            match=re.fullmatch(r'(\d+(?:\.\d+)?)(?: 分 · .+)?',str(r[i]))
+            if match:return float(match[1])
+            return float('-inf' if descending else 'inf')
+        result.sort(key=numeric,reverse=descending)
+    else:
+        result.sort(key=key,reverse=descending)
+    return result
+
+
 class Data(QAbstractTableModel):
     def __init__(self,headers):
         super().__init__()
         self.headers=headers
         self.rows=[]
         self.order=None
+        self.source=[]
+        self.predicate=None
+        self.done=None
+        self.future=None
+        self.pending=False
+        self.timer=QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.process_table)
 
     def columnCount(self,parent=QModelIndex()):return len(self.headers)
     def rowCount(self,parent=QModelIndex()):return len(self.rows)
@@ -178,28 +209,58 @@ class Data(QAbstractTableModel):
             return str(self.rows[index.row()][index.column()])
         if role==Qt.TextAlignmentRole:return int(Qt.AlignLeft|Qt.AlignVCenter)
 
-    def replace(self,rows):
+    def publish(self,rows,preserve=False):
+        table=self.parent()
+        selected={id(r) for r in table.chosen()} if preserve and table else set()
         self.beginResetModel()
-        self.rows=list(rows)
-        if self.order:
-            i,descending=self.order
-            def key(r):
-                v=r[i]
-                return (0,v) if isinstance(v,(float,int)) else (1,str(v))
-            title=self.headers[i]
-            if title=='评分' or title.endswith(' ms'):
-                def numeric(r):
-                    match=re.fullmatch(r'(\d+(?:\.\d+)?)(?: 分 · .+)?',str(r[i]))
-                    if match:return float(match[1])
-                    return float('-inf' if descending else 'inf')
-                self.rows.sort(key=numeric,reverse=descending)
-            else:
-                self.rows.sort(key=key,reverse=descending)
+        self.rows=rows
         self.endResetModel()
+        if selected:
+            selection=QItemSelection()
+            for i,row in enumerate(rows):
+                if id(row) in selected:
+                    selection.select(self.index(i,0),self.index(i,len(self.headers)-1))
+            table.selectionModel().select(selection,QItemSelectionModel.Select)
+
+    def replace(self,rows,predicate=None,done=None,preserve=False):
+        self.source=list(rows)
+        self.predicate=predicate
+        self.done=done
+        self.preserve=preserve
+        self.timer.stop()
+        if self.future is not None:
+            self.future.cancel()
+            self.future=None
+        title=self.headers[self.order[0]] if self.order else ''
+        self.args=(self.source,self.order,title,predicate)
+        self.pending=len(self.source)>=ASYNC_ROWS and bool(self.order or predicate)
+        if self.pending:
+            if not preserve:self.publish([])
+            self.timer.start(75 if predicate and not preserve else 0)
+        else:
+            self.publish(prepare_rows(*self.args),preserve)
+            if done:done(self.rows)
+
+    def process_table(self):
+        if not self.pending:return
+        if self.future is None:
+            self.future=TABLE_WORKERS.submit(prepare_rows,*self.args)
+        if not self.future.done():
+            self.timer.start(15)
+            return
+        future,self.future=self.future,None
+        self.pending=False
+        try:rows=future.result()
+        except Exception:
+            self.publish([])
+            if self.parent():self.parent().set_empty('列表处理失败','请清空筛选条件后重试。')
+            return
+        self.publish(rows,self.preserve)
+        if self.done:self.done(rows)
 
     def sort(self,i,order):
         self.order=(i,order==Qt.DescendingOrder) if i>=0 else None
-        self.replace(self.rows)
+        self.replace(self.source,self.predicate,self.done,preserve=True)
 
 
 class FilterHeader(QHeaderView):
@@ -225,6 +286,7 @@ class Grid(QTableView):
         if filter_column is not None:
             self.setHorizontalHeader(FilterHeader(Qt.Horizontal,self,filter_column,on_filter))
         self.items=Data(headers)
+        self.items.setParent(self)
         self.setModel(self.items)
         self.setShowGrid(False)
         self.setAlternatingRowColors(True)
@@ -303,8 +365,8 @@ class Grid(QTableView):
         m.addAction('全选',self.selectAll)
         m.exec(self.viewport().mapToGlobal(pos))
 
-    def show_rows(self,rows):
-        self.items.replace(rows)
+    def show_rows(self,rows,predicate=None,done=None,preserve=False):
+        self.items.replace(rows,predicate,done,preserve)
         self.viewport().update()
 
 
@@ -596,8 +658,10 @@ class Window(QMainWindow):
             self.config_warnings.append(f'历史数据库损坏，已隔离并新建；原文件已保留为 {self.db.recovered}')
         self.batch=jobs.Batch()
         self.messages=queue.Queue()
-        self.stop=threading.Event()
+        self.stop=TaskStop()
         self.worker=None
+        self.task_controls=[]
+        self.node_positions=None
         self.node_rows={}
         self.live={}
         self.live_names={}
@@ -641,12 +705,15 @@ class Window(QMainWindow):
         self.network.setPlaceholderText('例如：家里宽带')
         self.network.setToolTip('按回车切换网络档案；各档案独立保存测速历史。')
         self.network.editingFinished.connect(self.switch)
-        row(body,self.title,None,label('网络档案','muted'),self.network,button('检查更新',self.update_check))
+        row(body,self.title,None,label('网络档案','muted'),self.network,self.task_button('检查更新',self.update_check))
         self.stack=QStackedWidget()
         body.addWidget(self.stack,1)
         self.status=label('就绪 · 本地数据','muted')
         self.status.setWordWrap(True)
-        self.cancel=button('停止任务',self.stop.set)
+        self.pause=button('暂停',self.toggle_pause)
+        self.pause.setToolTip('等待在途请求或当前节点批次完成，再暂停分派。关闭程序后不能续测。')
+        self.pause.hide()
+        self.cancel=button('停止任务',self.stop_task)
         self.cancel.setEnabled(False)
         self.cancel.setToolTip('停止当前正在运行的任务')
         self.cancel.setVisible(False)
@@ -655,7 +722,7 @@ class Window(QMainWindow):
         self.progress.setFixedHeight(4)
         self.progress.setVisible(False)
         body.addWidget(self.progress)
-        row(body,self.status,self.cancel).setStretch(0,1)
+        row(body,self.status,self.pause,self.cancel).setStretch(0,1)
         for setup in (self.home,self.speed,self.nodes,self.history,self.manage,self.preferences):
             page=QWidget()
             box=QVBoxLayout(page)
@@ -663,6 +730,8 @@ class Window(QMainWindow):
             box.setSpacing(13)
             self.stack.addWidget(page)
             setup(box)
+        self.task_controls.extend((self.network,self.host,self.area,self.workers,self.count,self.version,
+                                   self.port,self.node_mode,self.service,self.proxy,self.core,self.channel))
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.poll)
         self.timer.start(75)
@@ -686,7 +755,7 @@ class Window(QMainWindow):
         self.title.setText(PAGES[i])
         self.stack.setCurrentIndex(i)
         if i==0:self.describe()
-        if i==2 and not self.node_mode.currentIndex() and not self.node_rows and self.results.items.rows:
+        if i==2 and not self.worker and not self.node_mode.currentIndex() and not self.node_rows and self.results.items.rows:
             self.preview()
 
     def home(self,box):
@@ -703,11 +772,11 @@ class Window(QMainWindow):
             value=label('—','metric')
             tile.addWidget(value)
             self.metrics.append(value)
-        row(box,label('最近一次测速 · 前 10 名','section'),None,button('复测前十',self.top_test))
+        row(box,label('最近一次测速 · 前 10 名','section'),None,self.task_button('复测前十',self.top_test))
         self.top=Grid(IP_COLS)
         self.top.set_empty('还没有优选结果','完成一次拉取和测速后，前 10 个入口会显示在这里。')
         box.addWidget(self.top,1)
-        row(box,label('按 HTTPS 耗时排序，切换网络档案可分别查看历史。','muted'),None,button('导入旧版记录',self.migrate))
+        row(box,label('按 HTTPS 耗时排序，切换网络档案可分别查看历史。','muted'),None,self.task_button('导入旧版记录',self.migrate))
 
     def speed(self,box):
         self.host=QLineEdit(self.options['host'])
@@ -721,7 +790,7 @@ class Window(QMainWindow):
         self.workers.setToolTip('并发测速数，允许 1 到 100。')
         form=card(box)
         row(form,label('测试域名'),self.host,label('目标地区'),self.area,label('并发'),self.workers,None,
-            button('仅拉取',lambda:self.start('拉取')),button('一键优选',lambda:self.start('一键优选'),'primary'))
+            self.task_button('仅拉取',lambda:self.start('拉取')),self.task_button('一键优选',lambda:self.start('一键优选'),'primary'))
         self.count=spin(1,100000,int(self.options.get('sample_count',500)),112)
         self.count.setToolTip('官方抽样生成的候选数量。')
         self.version=combo(['IPv4','IPv6'])
@@ -730,8 +799,8 @@ class Window(QMainWindow):
         self.port=spin(1,65535,int(self.options.get('sample_port',443)),112)
         self.port.setToolTip('抽样候选使用的端口，HTTPS 通常为 443。')
         row(form,label('协议'),self.version,label('抽样数量'),self.count,label('端口'),self.port,
-            button('官方抽样…',self.sample_settings),button('测速设置…',self.speed_settings),
-            None,button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
+            self.task_button('官方抽样…',self.sample_settings),self.task_button('测速设置…',self.speed_settings),
+            None,self.task_button('导入 IP',self.import_ips),button('查看候选',lambda:self.goto(4)))
         self.method_hint=label('','muted')
         self.method_hint.setWordWrap(True)
         self.method_hint.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Preferred)
@@ -744,7 +813,7 @@ class Window(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         self.result_count=label('','muted')
-        row(box,self.search,self.result_count,None,button('导出 CSV',self.export),button('复测选中',self.retest),button('带入节点检测',self.preview,'primary'))
+        row(box,self.search,self.result_count,None,button('导出 CSV',self.export),self.task_button('复测选中',self.retest),self.task_button('带入节点检测',self.preview,'primary'))
         self.results=Grid(IP_COLS)
         self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
         box.addWidget(self.results,1)
@@ -753,7 +822,7 @@ class Window(QMainWindow):
         self.node_mode=combo(['主表入口 + 模板','独立节点'])
         self.service=combo(SERVICE_MODES)
         self.service.setToolTip('默认检测出口及全部 AI、影音平台；也可只选 AI、影音或仅出口。')
-        row(box,self.node_mode,button('刷新入口',self.preview),self.service,None,button('导入节点文件',self.node_file),button('开始检测',self.run_nodes,'primary'))
+        row(box,self.node_mode,self.task_button('刷新入口',self.preview),self.service,None,self.task_button('导入节点文件',self.node_file),self.task_button('开始检测',self.run_nodes,'primary'))
         self.input=QPlainTextEdit()
         self.input.setPlaceholderText('粘贴一条 VLESS / VMess / Trojan 模板，或选择独立节点后每行粘贴一条链接')
         self.input.setMaximumHeight(84)
@@ -765,7 +834,7 @@ class Window(QMainWindow):
         self.exit_filter.textChanged.connect(self.refresh_nodes)
         self.node_detail_button=button('查看详情',self.node_details)
         self.node_detail_button.setEnabled(False)
-        row(box,self.exit_filter,None,self.node_detail_button,button('命名规则…',self.node_naming),
+        row(box,self.exit_filter,None,self.node_detail_button,self.task_button('命名规则…',self.node_naming),
             button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
         self.status_filter='全部'
         self.score_limits=[]
@@ -785,8 +854,13 @@ class Window(QMainWindow):
                               filter_column=6,on_filter=self.node_status_menu)
         header=self.nodes_table.horizontalHeader()
         header.setSectionResizeMode(0,QHeaderView.Stretch)
-        for column in range(1,8):header.setSectionResizeMode(column,QHeaderView.ResizeToContents)
-        header.setMinimumSectionSize(52)
+        # ResizeToContents repeatedly measures the table during live detection.
+        header.setMinimumSectionSize(72)
+        for column,width in enumerate((108,86,138,90,86,118,124),1):
+            header.setSectionResizeMode(column,QHeaderView.Interactive)
+            header.resizeSection(column,width)
+        self.nodes_table.setWordWrap(False)
+        self.nodes_table.items.modelReset.connect(self.invalidate_node_positions)
         header.setToolTip('点击「状态」列标题按检测状态筛选；其余列标题可排序。')
         self.nodes_table.open_handler=self.node_details
         self.nodes_table.setToolTip('可用评分为本次探测的估算分；双击行或点「查看详情」查看各平台分值与判定依据。')
@@ -802,16 +876,16 @@ class Window(QMainWindow):
         self.open_history_button=button('打开选中批次',self.restore,'primary')
         self.open_history_button.setEnabled(False)
         self.open_history_button.setToolTip('查看选中的测速批次或节点检测历史')
-        row(box,label('全部记录 · 测速批次与节点检测','section'),None,button('备份数据库',self.backup),
-            button('导入 v1.0',self.migrate),self.open_history_button)
+        row(box,label('全部记录 · 测速批次与节点检测','section'),None,self.task_button('备份数据库',self.backup),
+            self.task_button('导入 v1.0',self.migrate),self.open_history_button)
         self.history_kind=combo(['全部记录','测速批次','节点检测'])
         self.history_kind.setMinimumWidth(126)
         self.history_kind.setToolTip('筛选记录类型')
         self.history_search=QLineEdit()
         self.history_search.setPlaceholderText('搜索网络、域名、操作或检测状态')
         self.history_search.setClearButtonEnabled(True)
-        self.history_kind.currentIndexChanged.connect(self.render_history)
-        self.history_search.textChanged.connect(self.render_history)
+        self.history_kind.currentIndexChanged.connect(self.filter_history)
+        self.history_search.textChanged.connect(self.filter_history)
         row(box,self.history_kind,self.history_search)
         self.timeline=Grid(['时间','网络档案','域名 / 服务','类型','总数','成功'])
         self.timeline.set_empty('还没有历史记录','完成一次拉取、测速或节点检测后，记录会自动保存在这里。')
@@ -825,10 +899,10 @@ class Window(QMainWindow):
         self.lookup.setPlaceholderText('搜索当前列表')
         self.lookup.setClearButtonEnabled(True)
         self.lookup.textChanged.connect(self.data_view)
-        self.toggle_button=button('启用 / 停用',self.toggle)
-        self.remove_button=button('移除来源',self.remove_sources)
-        self.ip_button=button('导入 IP',self.import_ips)
-        self.url_button=button('导入 URL 源…',self.import_sources,'primary')
+        self.toggle_button=self.task_button('启用 / 停用',self.toggle)
+        self.remove_button=self.task_button('移除来源',self.remove_sources)
+        self.ip_button=self.task_button('导入 IP',self.import_ips)
+        self.url_button=self.task_button('导入 URL 源…',self.import_sources,'primary')
         row(box,self.view,self.lookup,None,self.toggle_button,self.remove_button,self.ip_button,self.url_button)
         self.pool=Grid(['地址','分类','状态'])
         self.pool.setWordWrap(False)
@@ -853,11 +927,11 @@ class Window(QMainWindow):
         chain_hint=label('下载代理支持两跳链：socks5h://127.0.0.1:1081 -> http://127.0.0.1:7890，仅用于下载和内核更新。','muted')
         chain_hint.setWordWrap(True)
         panel.addWidget(chain_hint)
-        row(panel,label('Xray 路径'),self.core,button('浏览',self.choose_core))
+        row(panel,label('Xray 路径'),self.core,self.task_button('浏览',self.choose_core))
         self.core_info=label('','muted')
         panel.addWidget(self.core_info)
         row(panel,label('更新会校验 GitHub 发行摘要，并自动保留上一版本用于回滚','muted'),None,
-            button('检查内核更新',self.core_update_check),button('回滚内核',self.rollback_core))
+            self.task_button('检查内核更新',self.core_update_check),self.task_button('回滚内核',self.rollback_core))
         self.core.editingFinished.connect(self.refresh_core_info)
         self.refresh_core_info()
         row(panel,label('测速始终本地直连，服务请求经被测节点发出。','muted'),None,button('保存设置',self.save,'primary'))
@@ -873,7 +947,7 @@ class Window(QMainWindow):
         row(panel,label('界面主题'),self.theme,label('更新通道','muted'),self.channel,None,
             button('保存设置',self.save,'primary'))
         row(panel,label(f'当前版本  {wb.VERSION}  ·  '+('便携版' if self.portable else '用户目录模式')),None,
-            button('发行页',lambda:QDesktopServices.openUrl(QUrl(wb.PROJECT+'/releases'))),button('检查更新',self.update_check))
+            button('发行页',lambda:QDesktopServices.openUrl(QUrl(wb.PROJECT+'/releases'))),self.task_button('检查更新',self.update_check))
         row(panel,label('历史记录和配置保存在独立目录','muted'),None,button('打开数据目录',lambda:QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.root)))))
         box.addStretch()
 
@@ -1002,36 +1076,43 @@ class Window(QMainWindow):
             rows.append((item[1][:19].replace('T',' '),item[2] or '默认网络',item[3],item[4],
                          item[5],item[6],item[0],'nodes',item[1]))
         rows.sort(key=lambda item:(item[8],item[6]),reverse=True)
+        self.history_rows=rows
+        self.filter_history()
+
+    def filter_history(self):
+        rows=self.history_rows
         total=len(rows)
         kind=self.history_kind.currentIndex()
-        if kind==1:
-            rows=[item for item in rows if item[7]=='speed']
-        elif kind==2:
-            rows=[item for item in rows if item[7]=='nodes']
         query=self.history_search.text().strip().casefold()
-        if query:
-            rows=[item for item in rows if query in ' '.join(str(value) for value in item[:6]).casefold()]
-        if not total:
-            self.timeline.set_empty('还没有历史记录','完成一次拉取、测速或节点检测后，记录会自动保存在这里。')
-        elif not rows:
-            self.timeline.set_empty('没有符合条件的记录','调整类型筛选或清空搜索关键词后重试。')
-        self.timeline.show_rows(rows)
+        def matches(item):
+            if kind and item[7]!=('speed' if kind==1 else 'nodes'):return False
+            return not query or query in ' '.join(str(value) for value in item[:6]).casefold()
+        def ready(visible):
+            if not total:
+                self.timeline.set_empty('还没有历史记录','完成一次拉取、测速或节点检测后，记录会自动保存在这里。')
+            elif not visible:
+                self.timeline.set_empty('没有符合条件的记录','调整类型筛选或清空搜索关键词后重试。')
+        self.timeline.show_rows(rows,matches if kind or query else None,ready)
+        if self.timeline.items.pending:self.timeline.set_empty('正在整理历史记录…','')
         if hasattr(self,'open_history_button'):
             self.open_history_button.setEnabled(False)
 
     def history_selection_changed(self,*_):
         if hasattr(self,'open_history_button'):
-            self.open_history_button.setEnabled(bool(self.timeline.chosen()))
+            self.open_history_button.setEnabled(not self.worker and bool(self.timeline.chosen()))
 
     def filter(self):
         text=self.search.text().strip().casefold()
-        rows=[r for r in self.speed_rows if text in str(r).casefold()] if text else self.speed_rows
+        predicate=(lambda r:text in str(r).casefold()) if text else None
         if not self.last.rows:
             self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
-        elif not rows:
-            self.results.set_empty('没有匹配的入口','调整搜索关键词后重试。')
-        self.results.show_rows(rows)
-        self.result_count.setText(f'{len(rows)} / {len(self.last.rows)} 条')
+        def ready(rows):
+            if self.speed_rows and not rows:self.results.set_empty('没有匹配的入口','调整搜索关键词后重试。')
+            self.result_count.setText(f'{len(rows)} / {len(self.speed_rows)} 条')
+        self.results.show_rows(self.speed_rows,predicate,ready)
+        if self.results.items.pending:
+            self.results.set_empty('正在整理测速结果…','')
+            self.result_count.setText('处理中…')
 
     def data_view(self):
         i=self.view.currentIndex()
@@ -1047,12 +1128,13 @@ class Window(QMainWindow):
         elif i==1:all_rows=[(u,d['group'],'启用' if d['enabled'] else '停用') for u,d in self.sources.items()]
         else:all_rows=[(c,regions.COUNTRIES.get(c,'—'),cfg.CITIES.get(c,name)) for c,name in CITIES.items()]
         self.pool.items.headers=[['IP 与端口','来源','状态'],['来源 URL','地区','状态'],['COLO','国家 / 地区','地点']][i]
-        rows=[r for r in all_rows if text in str(r).lower()] if text else all_rows
+        predicate=(lambda r:text in str(r).lower()) if text else None
         if not all_rows:
             self.pool.set_empty('当前列表为空','切换分类、清空搜索，或导入自己的候选 IP。')
-        elif not rows:
-            self.pool.set_empty('没有匹配的数据','调整搜索关键词或切换分类后重试。')
-        self.pool.show_rows(rows)
+        def ready(rows):
+            if all_rows and not rows:self.pool.set_empty('没有匹配的数据','调整搜索关键词或切换分类后重试。')
+        self.pool.show_rows(all_rows,predicate,ready)
+        if self.pool.items.pending:self.pool.set_empty('正在整理数据…','')
 
     def import_sources(self):
         if self.worker:return self.say('请等待当前任务结束后再导入来源')
@@ -1160,6 +1242,7 @@ class Window(QMainWindow):
             self.refresh_core_info()
 
     def export(self):
+        if self.results.items.pending:return self.say('正在整理测速结果，请稍后再导出')
         rows=self.results.chosen() or self.results.items.rows
         if not rows:return self.say('当前没有可导出结果')
         path=QFileDialog.getSaveFileName(self,'导出结果','CF-results.csv','CSV (*.csv)')[0]
@@ -1189,23 +1272,33 @@ class Window(QMainWindow):
         options=self.options.copy()
         def run():
             attempted=0
-            last_update=0
+            last_update=last_status=0
+            pending_status=None
             def emit(k,v):
-                nonlocal attempted,last_update
+                nonlocal attempted,last_update,last_status,pending_status
                 if k=='batch':
                     batch,msg=v
                     self.db.save(batch)
                     results=iprows(batch.rows) if mode in ('测速','一键优选') else None
                     self.messages.put(('batch',(batch,msg,candidate_rows(batch),results)))
+                    pending_status=None
                 elif k in ('row','failed'):
                     attempted+=1
                     now=time.monotonic()
                     if now-last_update>=.075:
                         self.messages.put(('progress',attempted))
                         last_update=now
-                elif k in ('status','begin'):
+                elif k=='status':
+                    now=time.monotonic()
+                    if now-last_status>=.075:
+                        self.messages.put((k,v))
+                        last_status=now
+                        pending_status=None
+                    else:pending_status=v
+                elif k=='begin':
                     self.messages.put((k,v))
             jobs.run(source,mode,options,self.sources,'全部',arg,self.stop,emit)
+            if pending_status is not None:self.messages.put(('status',pending_status))
         self.request(mode,run)
 
     def update_check(self):
@@ -1284,6 +1377,7 @@ class Window(QMainWindow):
         else:self.refresh_nodes()
 
     def preview(self):
+        if self.results.items.pending:return self.say('正在整理测速结果，请稍后再带入')
         if self.worker:return self.say('任务结束后可刷新入口')
         self.node_mode.blockSignals(True)
         self.node_mode.setCurrentIndex(0)
@@ -1309,23 +1403,62 @@ class Window(QMainWindow):
         self.reset_node_filters()
         self.refresh_nodes()
 
-    def refresh_nodes(self):
+    def invalidate_node_positions(self):
+        self.node_positions=None
+
+    def update_node_rows(self,keys):
+        # The model shares row objects with node_rows. Rebuild only if membership
+        # or the current ordering can change as columns 3–7 are updated.
+        table=self.nodes_table
+        model=table.items
+        if (self.exit_filter.text().strip() or self.status_filter!='全部'
+                or any(field.value()>=0 for field in self.score_limits)
+                or (model.order and model.order[0]>=3)):
+            if model.pending:
+                self.node_refresh_due=True
+            else:
+                self.refresh_nodes(preserve=True)
+            return
+        if self.node_positions is None:
+            self.node_positions={row[0]:i for i,row in enumerate(model.rows)}
+        positions=sorted(self.node_positions[key] for key in keys if key in self.node_positions)
+        if not positions:return
+        start=end=positions[0]
+        for i in positions[1:]:
+            if i!=end+1:
+                model.dataChanged.emit(model.index(start,3),model.index(end,7))
+                start=i
+            end=i
+        model.dataChanged.emit(model.index(start,3),model.index(end,7))
+        self.details()
+
+    def refresh_nodes(self,*_,preserve=False):
+        self.node_refresh_due=False
         query=self.exit_filter.text().strip().lower()
         status=getattr(self,'status_filter','全部')
         limits=[field.value() for field in self.score_limits]
         filtering=any(low>=0 for low in limits)
-        rows=[r for r in self.node_rows.values() if (not query or query in str(r[:8]).lower())
-              and (not filtering or meets_minimums(r,limits))
-              and (status=='全部' or len(r)>6 and r[6]==status)]
-        self.node_count.setText(f'{len(rows)} / {len(self.node_rows)}')
-        self.nodes_table.items.headers[6]='状态 ▾' if status=='全部' else f'状态（{status}）'
-        self.nodes_table.items.headerDataChanged.emit(Qt.Horizontal,6,6)
-        if self.node_rows and not rows:
-            self.nodes_table.set_empty('没有匹配的节点','请调整最低分、状态或关键词，或点击「重置筛选」。')
-        elif not self.node_rows:
-            self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
-        self.nodes_table.show_rows(rows)
-        if hasattr(self,'detail'):
+        def matches(r):
+            return ((status=='全部' or r[6]==status)
+                    and (not query or query in str(r[:8]).lower())
+                    and (not filtering or meets_minimums(r,limits)))
+        predicate=matches if query or status!='全部' or filtering else None
+        title='状态 ▾' if status=='全部' else f'状态（{status}）'
+        if self.nodes_table.items.headers[6]!=title:
+            self.nodes_table.items.headers[6]=title
+            self.nodes_table.items.headerDataChanged.emit(Qt.Horizontal,6,6)
+        def ready(rows):
+            self.node_count.setText(f'{len(rows)} / {len(self.node_rows)}')
+            if self.node_rows and not rows:
+                self.nodes_table.set_empty('没有匹配的节点','请调整最低分、状态或关键词，或点击「重置筛选」。')
+            elif not self.node_rows:
+                self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
+            self.details()
+            if self.node_refresh_due:self.refresh_nodes(preserve=True)
+        self.nodes_table.show_rows(self.node_rows.values(),predicate,ready,preserve)
+        if self.nodes_table.items.pending and not preserve:
+            self.nodes_table.set_empty('正在整理节点…','')
+            self.node_count.setText('处理中…')
             self.details()
 
     def build_status_menu(self):
@@ -1374,6 +1507,7 @@ class Window(QMainWindow):
         self.say(f'已导入 {len(lines)} 条，请开始检测')
 
     def run_nodes(self):
+        if self.nodes_table.items.pending:return self.say('正在整理节点，请稍后再检测')
         if self.worker or not self.save(True):return
         exe=self.options['core']
         items=[]
@@ -1424,6 +1558,7 @@ class Window(QMainWindow):
         self.request('节点检测',lambda:node_engine.run(items,exe,services,self.stop,Events()))
 
     def copy_nodes(self):
+        if self.nodes_table.items.pending:return self.say('正在整理节点，请稍后再复制')
         rows=self.nodes_table.chosen() or self.nodes_table.items.rows
         selected=[row for row in rows if row[6]=='成功' and row[0] in self.live]
         if not selected:return self.say('当前范围没有成功节点')
@@ -1454,17 +1589,43 @@ class Window(QMainWindow):
         QApplication.clipboard().setText('\n'.join(values))
         self.say(f'已按规则命名并复制 {len(values)} 条：{display_names[0]}')
 
+    def task_button(self,*args):
+        control=button(*args)
+        self.task_controls.append(control)
+        return control
+
+    def set_busy(self,busy):
+        for control in self.task_controls:control.setEnabled(not busy)
+        self.history_selection_changed()
+        self.pause.hide()
+        self.cancel.setText('停止任务')
+        self.cancel.setEnabled(busy)
+        self.cancel.setVisible(busy)
+        self.progress.setVisible(busy)
+
+    def toggle_pause(self):
+        if not self.worker or self.stop.is_set():return
+        if self.stop.ready.is_set():
+            self.stop.ready.clear()
+            self.pause.setText('继续')
+            self.say('正在暂停，等待当前请求或节点批次完成…')
+        else:
+            self.stop.ready.set()
+            self.pause.setText('暂停')
+            self.say('任务已继续')
+
+    def stop_task(self):
+        if not self.worker or self.stop.is_set():return
+        self.stop.set()
+        self.pause.hide()
+        self.cancel.setEnabled(False)
+        self.cancel.setText('正在停止…')
+        self.say('正在停止，请等待当前操作结束')
+
     def request(self,kind,fn):
         if self.worker:return self.say('已有任务运行中')
         self.stop.clear()
-        self.network.setEnabled(False)
-        self.area.setEnabled(False)
-        self.host.setEnabled(False)
-        self.node_mode.setEnabled(False)
-        self.cancel.setEnabled(True)
-        self.cancel.setVisible(True)
         self.progress.setRange(0,0)
-        self.progress.setVisible(True)
         self.say(kind+'中…')
         self.attempted=0
         def run():
@@ -1474,9 +1635,14 @@ class Window(QMainWindow):
             except Exception as e:
                 self.messages.put(('finish',(kind,None,'任务已停止' if self.stop.is_set() else str(e) or type(e).__name__)))
         self.worker=launch(run)
+        self.set_busy(True)
+        self.pause.setText('暂停')
+        self.pause.setVisible(kind in ('拉取','测速','一键优选','节点检测'))
+        if kind in ('打开历史','备份','回滚内核'):
+            self.cancel.setVisible(False)
 
     def poll(self):
-        dirty=False
+        changed=set()
         progress=None
         status=None
         for _ in range(500):
@@ -1496,40 +1662,36 @@ class Window(QMainWindow):
                 event,data=v
                 if event=='running':
                     for a in data:self.node_rows[a][6]='检测中'
+                    changed.update(data)
                 elif event=='row':
                     a,ip,cc,org,ms,err,*services=data
+                    changed.add(a)
                     summary='未检测' if err else unlock_checks.score_label(services,self.node_services)
                     msg=err or unlock_checks.detail(org,services,self.node_services)
                     self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',summary,msg,
                                            '' if err else json.dumps(services,ensure_ascii=False)]
                 elif event=='error':self.say(data)
-                dirty=True
             elif k=='finish':
-                if status is not None:
-                    self.say(status)
-                    status=None
+                final_status=status
+                if status is not None:self.say(status)
+                status=None
                 progress=None
                 kind,result,error=v
                 self.worker=None
-                self.network.setEnabled(True)
-                self.area.setEnabled(True)
-                self.host.setEnabled(True)
-                self.node_mode.setEnabled(True)
-                self.cancel.setEnabled(False)
-                self.cancel.setVisible(False)
+                self.set_busy(False)
                 self.progress.setRange(0,100)
                 self.progress.setValue(0 if error or self.stop.is_set() else 100)
-                self.progress.setVisible(False)
                 if kind=='节点检测':
                     for r in self.node_rows.values():
-                        if r[6] in ('检测中','排队中'):r[6]='已停止' if self.stop.is_set() else '未完成'
-                    dirty=True
+                        if r[6] in ('检测中','排队中'):
+                            r[6]='已停止' if self.stop.is_set() else '未完成'
+                            changed.add(r[0])
                     save_error=''
                     if self.node_rows:
                         try:
                             self.db.save_nodes(self.node_run_id,self.active,list(self.node_rows.values()),
                                               getattr(self,'node_services',[]))
-                        except (OSError,ValueError,TypeError) as exc:
+                        except (OSError,ValueError,TypeError,sqlite3.Error) as exc:
                             save_error=str(exc)
                     self.render_history()
                     if error:self.say(error)
@@ -1537,6 +1699,8 @@ class Window(QMainWindow):
                     elif self.stop.is_set():self.say('已停止')
                     else:self.say('节点检测结束')
                 elif error:self.say(error)
+                elif self.stop.is_set() and kind not in ('安装内核','回滚内核','备份','打开历史','迁移'):
+                    self.say(final_status if final_status and final_status.startswith('已停止') else '任务已停止')
                 elif kind=='检查更新':self.update_ready(result)
                 elif kind=='下载更新':
                     self.say('校验通过，请手动运行安装程序或解压至新目录')
@@ -1555,15 +1719,22 @@ class Window(QMainWindow):
                 elif kind in ('迁移','备份'):
                     self.reload()
                     self.say(result)
-        if status is not None:self.say(status)
-        if progress is not None:
+        if self.worker and not self.stop.ready.is_set():
+            if self.stop.paused.is_set() and self.status.text()!='已暂停，可继续或停止任务':
+                self.say('已暂停，可继续或停止任务')
+        elif status is not None and not self.stop.is_set():self.say(status)
+        if progress is not None and not self.stop.is_set():
             self.attempted=progress
             self.progress.setValue(progress)
-        if dirty:self.refresh_nodes()
+        if changed:self.update_node_rows(changed)
 
     def closeEvent(self,event):
         if self.worker:
-            self.stop.set()
+            if self.cancel.isVisible():self.stop_task()
+            else:
+                self.say('任务正在执行，请等待完成后再次关闭')
+                event.ignore()
+                return
             self.say('正在停止，请等待任务退出后再次关闭')
             event.ignore()
         else:

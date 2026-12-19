@@ -84,7 +84,7 @@ def run(old,mode,options,sources,group,arg,stop,emit):
             if not urls:
                 raise ValueError('没有到期的匹配源，请查看数据中心或手动复查')
             ok=0
-            for url,job in bounded(urls,lambda u:downloads.fetch(u,proxy,stop),16,stop):
+            for url,job in bounded(urls,lambda u:downloads.fetch(u,proxy,stop),16,stop,pausable=True):
                 k=catalog.key(url)
                 sets[k]=set()
                 try:
@@ -136,7 +136,7 @@ def run(old,mode,options,sources,group,arg,stop,emit):
                 emit('begin',total)
             def check(ip):
                 return probe.measure(ip,host,None,stop,timeout,attempts)
-            for i,(ip,job) in enumerate(bounded(batch.scope,check,options['workers'],stop),1):
+            for i,(ip,job) in enumerate(bounded(batch.scope,check,options['workers'],stop,pausable=True),1):
                 try:
                     row=job.result()
                     batch.meta.setdefault('_observations',[]).append((ip,row[1],datetime.now().astimezone().isoformat(timespec='seconds')))

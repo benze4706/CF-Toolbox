@@ -1,8 +1,12 @@
 # CF Toolbox 迭代交接
 
-**继续迭代关键词：`CF-TOOLBOX-HANDOFF-v1.1.2`**
+**继续迭代关键词：`CF-TOOLBOX-HANDOFF-v1.1.3`**
 
 最后更新：2026-12-18
+
+## v1.1.3 正式版
+
+主分支 main，正式版标签 v1.1.3。TaskStop 控制当前会话内暂停，节点检测在内核批次之间暂停。Data 使用两个后台线程整理大表。桌面测试 49 项，旧版离线回归 146 项。截图位于 docs/v1.1.3。发布状态以 GitHub Actions 和最新 release 为准。
 
 ## v1.1.2 迭代
 
@@ -91,5 +95,5 @@ python build_preview.py $runtime "$work\wheels" "$work\Xray-windows-64-v26.11.9.
 ## 新会话提示词
 
 ```text
-先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.2），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
+先阅读仓库里的 HANDOFF.md（关键词 CF-TOOLBOX-HANDOFF-v1.1.3），检查 git status 和最新 release，然后继续完善 CF Toolbox。先不要改模型，沿用当前 ChatGPT/OpenAI 配置。
 ```
