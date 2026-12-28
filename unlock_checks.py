@@ -6,7 +6,7 @@ The broader status semantics were informed by oneclickvirt/UnlockTests
 (Apache-2.0, commit 34130f71192f8afe549ee1e1a9d07d29540c7fbb); no Go code
 or external binary from that project is included. See THIRD_PARTY.md.
 """
-import json
+import json, time
 import re
 import socket
 import ssl
@@ -68,7 +68,7 @@ def _trace(fetch, url, allow=None, deny=None):
         return f'未确认 · HTTP {status}'
     verdict = _listed(cc, allow=allow, deny=deny)
     if verdict is True:
-        return f'可用 · {cc}'
+        return f'可用（推断）· {cc}'
     if verdict is False:
         return f'受限 · {cc}'
     return f'可达 · {cc}'
@@ -92,49 +92,50 @@ def _google(fetch, follow, exit_cc):
 
 
 def _chatgpt(fetch, follow, exit_cc):
-    edge_cc = ''
-    trace_error = None
+    code,_,body = fetch('https://api.openai.com/compliance/cookie_requirements')
+    if 'unsupported_country' in body.lower():
+        return '受限 · OpenAI 地区限制'
     try:
-        _, _, trace_body = fetch('https://chatgpt.com/cdn-cgi/trace')
-        edge_cc = _cc(parse_trace(trace_body).get('loc'))
-    except Exception as exc:
-        trace_error = exc
-    supported = None
-    api_error = None
-    try:
-        _, _, body = fetch('https://api.openai.com/compliance/cookie_requirements')
-        data = json.loads(body)
-        if not isinstance(data, dict):
-            raise ValueError('invalid response')
-        lowered = body.lower()
-        supported = 'unsupported_country' not in lowered
-    except Exception as exc:
-        api_error = exc
-    cc = edge_cc or _cc(exit_cc)
-    if supported is not None:
-        return f'{"可用" if supported else "受限"} · {cc or "地区未知"}'
-    if edge_cc:
-        verdict = _listed(edge_cc, allow=OPENAI)
-        return f'{"可用" if verdict else "受限"} · {edge_cc}'
-    if trace_error or api_error:
-        raise trace_error or api_error
-    return '未确认 · 无有效响应'
+        data=json.loads(body)
+    except ValueError:
+        data=None
+    if code==200 and isinstance(data,dict) and data and 'error' not in data and any('cookie' in k.lower() for k in data):
+        return '可用 · OpenAI 地区接口正常'
+    return f'未确认 · OpenAI HTTP {code}'
+
+
+def _page(follow,url,exit_cc,allow=None,deny=None):
+    code,_,body,_,final=follow(url,limit=4,max_body=100000)
+    text=body.lower()
+    if any(s in final.lower() for s in ('app-unavailable-in-region','unsupported-country','/unavailable')) or any(
+            s in text for s in ('not available in your country','not available in your region','unsupported_country')):
+        return '受限 · 服务返回地区限制'
+    if code in (403,429) or 'cf-chl-' in text or '<title>just a moment' in text or '/sorry/' in final:
+        return f'未确认 · 验证或限流 HTTP {code}'
+    if code!=200 or not text.strip():
+        return f'未确认 · HTTP {code}'
+    if urlsplit(final).hostname != urlsplit(url).hostname:
+        return '可达 · 跳转到其他站点'
+    cc=_cc(exit_cc)
+    if _listed(cc,allow,deny) is True:
+        return f'可用（推断）· {cc} 页面正常'
+    return '可达 · 页面正常，地区未确认'
 
 
 def _claude(fetch, follow, exit_cc):
-    return _trace(fetch, 'https://claude.ai/cdn-cgi/trace', allow=ANTHROPIC)
+    return _page(follow,'https://claude.ai/',exit_cc,allow=ANTHROPIC)
 
 
 def _gemini(fetch, follow, exit_cc):
-    return _reach(fetch, 'https://gemini.google.com/generate_204', exit_cc, allow=GEMINI)
+    return _page(follow,'https://gemini.google.com/app',exit_cc,allow=GEMINI)
 
 
 def _copilot(fetch, follow, exit_cc):
-    return _trace(fetch, 'https://copilot.microsoft.com/cdn-cgi/trace', deny=COPILOT_NO)
+    return _page(follow,'https://copilot.microsoft.com/',exit_cc,deny=COPILOT_NO)
 
 
 def _grok(fetch, follow, exit_cc):
-    return _trace(fetch, 'https://grok.com/cdn-cgi/trace', deny=GROK_NO)
+    return _page(follow,'https://grok.com/',exit_cc,deny=GROK_NO)
 
 
 def _netflix_region(body, final_url):
@@ -155,6 +156,8 @@ def _netflix_title(follow, url):
     unavailable = status in (403, 404) or 'nsez-403' in lower or '<title>not available</title>' in lower
     if len(lower) < 2000 and ('not available' in lower or 'unavailable' in lower):
         unavailable = True
+    if not unavailable and ('/title/' not in urlsplit(final_url).path or 'netflix' not in lower or 'just a moment' in lower):
+        return 0,False,''
     return status, unavailable, _netflix_region(body, final_url)
 
 
@@ -165,7 +168,7 @@ def _netflix(fetch, follow, exit_cc):
     if unavailable1 and unavailable2:
         return f'不可用 · {region}'
     if not unavailable1 and not unavailable2 and 200 <= status1 < 400 and 200 <= status2 < 400:
-        return f'可用 · {region}'
+        return f'可用 · {region} 两个片页可访问'
     if not unavailable1 and 200 <= status1 < 400:
         return f'仅原创 · {region}'
     return f'未确认 · HTTP {status1}/{status2}'
@@ -178,22 +181,22 @@ def _disney(fetch, follow, exit_cc):
     if '/unavailable' in final_lower or re.search(r'<title>[^<]*(unavailable|not available)', head):
         return '不可用 · 地区限制'
     if 200 <= status < 400:
-        return '可用 · 地区未明'
+        return '可达 · Disney+ 页面正常'
     if status in (403, 451):
         return f'受限 · HTTP {status}'
     return f'未确认 · HTTP {status}'
 
 
 def _youtube(fetch, follow, exit_cc):
-    return _reach(fetch, 'https://www.youtube.com/robots.txt', exit_cc, deny=frozenset('CN KP IR TM'.split()))
+    return _page(follow, 'https://www.youtube.com/premium', exit_cc, deny=frozenset('CN KP IR TM'.split()))
 
 
 def _tiktok(fetch, follow, exit_cc):
-    return _reach(fetch, 'https://www.tiktok.com/robots.txt', exit_cc, deny=TIKTOK_NO)
+    return _page(follow, 'https://www.tiktok.com/', exit_cc, deny=TIKTOK_NO)
 
 
 def _spotify(fetch, follow, exit_cc):
-    return _reach(fetch, 'https://open.spotify.com/robots.txt', exit_cc, deny=GONE_RU)
+    return _page(follow, 'https://open.spotify.com/', exit_cc, deny=GONE_RU)
 
 
 CHECKERS = {
@@ -232,12 +235,15 @@ def check_services(fetch, follow, exit_cc, selected, stop):
             values[name] = '未测'
             continue
         guard(stop)
+        start=time.monotonic()
         try:
             values[name] = CHECKERS[name](fetch, follow, exit_cc)
         except InterruptedError:
             values[name] = '未测'
         except Exception as exc:
             values[name] = failure_label(exc)
+        if values[name]!='未测':
+            values[name]+=f' · {round((time.monotonic()-start)*1000)} ms'
     return [values[name] for name in SERVICE_ORDER]
 
 
@@ -250,7 +256,8 @@ def summarize(statuses, selected):
         if name not in selected or status == '未测':
             continue
         tested += 1
-        if status.startswith('可用'):
+        if status.startswith('可用（推断）'):partial+=1
+        elif status.startswith('可用'):
             ok += 1
         elif status.startswith(('仅原创', '仅部分')):
             partial += 1
@@ -277,8 +284,8 @@ def status_points(status):
 
 def status_reason(status):
     status=str(status or '未测')
-    if status.startswith('可用（推断）'):return '按出口地区与服务公开支持列表推断'
-    if status.startswith('可用'):return '服务自身接口或边缘信号确认'
+    if status.startswith('可用（推断）'):return '页面或连通性实测，结合地区推断'
+    if status.startswith('可用'):return '地区接口或片页响应，未验证登录或播放'
     if status.startswith('仅原创'):return 'Netflix 自制内容可用，完整地区目录受限'
     if status.startswith('仅部分'):return '仅部分内容可用'
     if status.startswith('受限'):return '当前出口不在服务支持范围或被拒绝'

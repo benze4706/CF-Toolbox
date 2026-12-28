@@ -20,7 +20,7 @@ REG={'hk':{'HKG'},'jp':{'NRT','HND','KIX','FUK','NGO','OKA','CTS'},'sg':{'SIN'},
 CITIES.update(FUK='福冈',NGO='名古屋',OKA='冲绳',CTS='札幌',PUS='釜山')
 ASIA.update(*(REG[k] for k in ('hk','jp','sg','kr','tw')))
 PREFS = ROOT/'settings.json'
-DEFAULT = dict(host='www.cloudflare.com', workers=50, region='亚洲', proxy='system', core='',
+DEFAULT = dict(gate_regions='',gate_each=False,gate_first=10801,gate_slots=3,gate_interval=60,mihomo='',engine='自动',gate_n=3,gate_limit=5,gate_rounds=3,gate_cc='', host='www.cloudflare.com', workers=50, region='亚洲', proxy='system', core='',
                dark_mode=False, update_channel='auto', network='默认网络',
                probe_timeout=4, probe_attempts=2, sample_count=500, sample_version=4, sample_port=443,
                node_name_template='{name}-{seq} · {colo}→{country} · {ms}ms')
@@ -79,6 +79,17 @@ def load_safe(path, defaults):
         except OSError:pass
         return obj,[f'设置文件异常，已恢复默认；原文件已保留为 {saved or path.name}']
     validators={
+          'gate_regions':lambda v:isinstance(v,str) and len(v)<=4096,
+          'gate_each':lambda v:type(v) is bool,
+          'gate_first':lambda v:type(v) is int and 1024<=v<=65535,
+          'gate_slots':lambda v:type(v) is int and 1<=v<=10,
+          'gate_interval':lambda v:type(v) is int and 10<=v<=3600,
+          'mihomo':lambda v:isinstance(v,str) and len(v)<=4096,
+          'engine':lambda v:v in ('自动','Mihomo','Xray'),
+          'gate_n':lambda v:type(v) is int and 1<=v<=50,
+          'gate_limit':lambda v:type(v) is int and 1<=v<=100,
+          'gate_rounds':lambda v:type(v) is int and 2<=v<=10,
+          'gate_cc':lambda v:isinstance(v,str) and len(v)<=1024,
         'host':lambda v:isinstance(v,str) and 0<len(v)<=253,
         'workers':lambda v:type(v) is int and 1<=v<=100,
         'region':lambda v:isinstance(v,str) and v in SOURCES,

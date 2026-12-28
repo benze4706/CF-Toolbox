@@ -4,9 +4,24 @@
 
 Windows x64 · 中文桌面应用 · IPv4 / IPv6 · 浅色与深色主题 · 本地历史记录
 
-[**下载安装版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.1.3/CF-Toolbox-v1.1.3-Setup-x64.exe)　[**下载便携版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.1.3/CF-Toolbox-v1.1.3-Windows-x64.zip)　[发行说明与校验文件](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.1.3)　[反馈问题](https://github.com/benze4706/CF-Toolbox/issues)
+[**下载安装版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2.1/CF-Toolbox-v1.2.1-Setup-x64.exe)　[**下载便携版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2.1/CF-Toolbox-v1.2.1-Windows-x64.zip)　[发行说明与校验文件](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.2.1)　[反馈问题](https://github.com/benze4706/CF-Toolbox/issues)
 
-> 当前正式版 **v1.1.3**。两个 Windows 版本均内置 Python 和 Xray-core v26.11.9，安装包尚未数字签名。以下截图使用示例数据，图中地址、耗时和服务状态仅供演示。
+> 当前正式版 **v1.2.1**。两个 Windows 版本均内置 Python、Xray-core v26.11.9 和 Mihomo v1.19.36，安装包尚未数字签名。以下截图来自 v1.1.3，使用示例数据，图中地址、耗时和服务状态仅供演示。
+
+## 家宽优选
+
+1. 在「优选测速」或「节点检测」右键带入选中行或筛选结果。也可直接点「家宽优选」。在「CF 入口」核对来源，排除 HKG 或多选地区。节点检测仅接受带有入口耗时的成功 CF 记录。独立节点请使用单条 TLS 模板和优选测速入口。
+2. 勾选入口后在勾选范围内按 HTTPS 延迟取前 N 个。前置默认只诊断一次，也可要求三次 HTTPS 测试中至少成功一、二或三次。这是应用请求成功率，不能等同于网络丢包率。
+3. 选择「落地地区」会在尚无列表时先拉取。自动测出口数限制本轮实际参加测试的候选数，勾选「每地区单独取」会对每个地区分别计数。手选优先，最终以界面组合数为准。选好入口和落地后点「开始家宽优选」。
+4. 默认排除 public-vpn- 开头及 219.100.37.0/24 的节点，仅代表疑似家宽。按公开速度和评分初筛。志愿者可能记录流量，请勿通过陌生出口传输敏感信息。
+5. 程序会经当前 CF 模板先检查前置，再通过 Mihomo 和 OpenVPN 查询出口。Cloudflare Trace 与 ipinfo 互为备用，ipapi.is 只提供归属参考。出口必须与公开 IP 一致并通过地区核对。预热不计入速度，正式请求成功率至少 80% 才能导出或启用。备用服务响应速度可能不同。
+6. 失败时双击结果查看诊断。前置失败先检查入口与模板；前置正常但经入口连接失败时检查落地端口可达性。握手、认证、DNS、证书问题仅在内核有相应信号时标出。结果中不会保留原始日志。
+7. 「导出跨设备 YAML」需在目标设备使用支持 OpenVPN 和 dialer-proxy 的 Mihomo。文件含私人凭据，请妥善保存。固定 SOCKS5 仅监听本机，未设置密码。
+
+### 平台检测
+
+在节点检测选择服务并开始检测，完成后点「筛选平台」。支持全部满足、任一满足以及三种证据等级。默认含地区推断。没有耗时的旧记录需要复测。地区接口、网页响应或片页可达无法证明账号能登录、对话或播放。耗时为该平台整项探测总耗时。此筛选针对节点检测页的线路，不能证明换家宽后仍可用。
+最低分位于可展开的「最低分选项」。
 
 ![工作台展示候选数量、可用入口、最低 HTTPS 耗时和当前网络的测速排名](docs/v1.1.3/home.png)
 
@@ -124,7 +139,22 @@ Windows x64 · 中文桌面应用 · IPv4 / IPv6 · 浅色与深色主题 · 本
 
 **如何更新内核？**
 
-在「设置」中检查 Xray 更新，校验通过后安装，必要时回滚。也可指定可信的本地内核。部分协议需要另行提供 Mihomo。仅拉取来源和测速无需运行代理内核。
+在「设置」中检查 Xray 更新，校验通过后安装，必要时回滚。也可指定可信的本地内核。Mihomo 可在「节点检测 → 内核更新」中更新和回滚。仅拉取来源和测速无需运行代理内核。
+
+## 参考项目与致谢
+
+| 项目 | 在 CF Toolbox 中的用途 |
+| --- | --- |
+| [byJoey / fanout](https://github.com/byJoey/fanout) | 参考 Joey 的 VPN Gate 自营节点排除规则、访客认证和 OpenVPN 兼容思路。筛选和链路管理由本项目实现，无需安装 fanout 或订阅其服务。 |
+| [VPN Gate](https://www.vpngate.net/) | 提供公开志愿者列表和 OpenVPN 配置。感谢筑波大学项目及志愿者。 |
+| [MetaCubeX / mihomo](https://github.com/MetaCubeX/mihomo) | OpenVPN 落地、链式代理、本地 SOCKS5 和跨设备配置。 |
+| [XTLS / Xray-core](https://github.com/XTLS/Xray-core) | 节点连接与代理检测。 |
+| [yt1988 / unlock-check](https://github.com/yt1988/unlock-check) | 平台检测端点、地区列表和响应判定的参考与适配来源。 |
+| [oneclickvirt / UnlockTests](https://github.com/oneclickvirt/UnlockTests) | 参考平台解锁状态分类。 |
+| [xykt / IPQuality](https://github.com/xykt/IPQuality) 与 [lmc999 / RegionRestrictionCheck](https://github.com/lmc999/RegionRestrictionCheck) | 调研平台探测时参考公开脚本的判断思路，未打包或运行这些脚本。 |
+| [Qt for Python](https://doc.qt.io/qtforpython-6/) | PySide6 桌面界面。 |
+
+出口核验使用 [Cloudflare Trace](https://www.cloudflare.com/cdn-cgi/trace) 和 [IPinfo](https://ipinfo.io/)，网络归属参考 [ipapi.is](https://ipapi.is/)。检测时相关服务会看到请求的出口 IP。版本、许可证和对应源码见 [第三方声明](THIRD_PARTY.md)。
 
 ## 开发与反馈
 
@@ -134,7 +164,7 @@ Windows x64 · 中文桌面应用 · IPv4 / IPv6 · 浅色与深色主题 · 本
 
 ```powershell
 python -m pip install -r requirements.txt
-python -m unittest -v test_desktop
+python -m unittest -v test_desktop test_gate121
 python desktop.py
 ```
 

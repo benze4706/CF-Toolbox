@@ -210,9 +210,9 @@ class Preview(unittest.TestCase):
         self.assertTrue(all(uid.encode() not in f.read_bytes() for f in w.root.rglob('*') if f.is_file()))
 
     def test_download(self):
-        tag='v1.2.0'
+        tag='v1.3.0'
         stop=threading.Event()
-        name='CF-Toolbox-v1.2.0-Windows-x64.zip'
+        name='CF-Toolbox-v1.3.0-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'test').hexdigest()
         data=json.dumps(dict(tag_name=tag,assets=[dict(browser_download_url=url,digest=digest)])).encode()
@@ -524,18 +524,18 @@ class Preview(unittest.TestCase):
         stop=threading.Event()
         releases=[
             dict(tag_name='v1.1.0',prerelease=False,draft=False,body='stable'),
-            dict(tag_name='v1.2.0-alpha.1',prerelease=True,draft=False,body='old'),
-            dict(tag_name='v1.2.0-alpha.2',prerelease=True,draft=False,body='new'),
-            dict(tag_name='v1.2.0-alpha.10',prerelease=True,draft=True,body='draft'),
+            dict(tag_name='v1.3.0-alpha.1',prerelease=True,draft=False,body='old'),
+            dict(tag_name='v1.3.0-alpha.2',prerelease=True,draft=False,body='new'),
+            dict(tag_name='v1.3.0-alpha.10',prerelease=True,draft=True,body='draft'),
         ]
         data=json.dumps(releases).encode()
         with patch.object(wb.downloads,'download',return_value=data):
             tag,newer,body=wb.check_update('system',stop,'preview')
-        self.assertEqual((tag,newer,body),('v1.2.0-alpha.2',True,'new'))
+        self.assertEqual((tag,newer,body),('v1.3.0-alpha.2',True,'new'))
         self.assertGreater(wb.version_key('v1.1.0-alpha.10'),wb.version_key('v1.1.0-alpha.3'))
         self.assertGreater(wb.version_key('v1.1.0-beta.1'),wb.version_key('v1.1.0-alpha.99'))
         self.assertGreater(wb.version_key('v1.1.0'),wb.version_key('v1.1.0-rc.99'))
-        tag='v1.2.0-alpha.2'
+        tag='v1.3.0-alpha.2'
         name=f'CF-Toolbox-{tag}-Windows-x64.zip'
         url=wb.PROJECT+'/releases/download/'+tag+'/'+name
         digest='sha256:'+hashlib.sha256(b'preview').hexdigest()
@@ -701,7 +701,7 @@ class Preview(unittest.TestCase):
         self.assertEqual(dialog.breakdown['score'],60)
         self.assertEqual(dialog.breakdown['band'],'一般')
         self.assertEqual(len(dialog.table.items.rows),4)
-        self.assertIn('服务自身接口',str(dialog.table.items.rows))
+        self.assertIn('地区接口或片页响应',str(dialog.table.items.rows))
         with patch.object(d.NodeDetailDialog,'exec',return_value=d.QDialog.DialogCode.Accepted) as shown:
             w.nodes_table.activate(None)
             shown.assert_called_once()
@@ -893,35 +893,37 @@ class Preview(unittest.TestCase):
             return fetch
         chatgpt=fetch_map({'api.openai.com':(200,{},'{"error":{"code":"unsupported_country"}}'),
                            'cdn-cgi/trace':(200,{},'loc=US\n')})
-        self.assertEqual(u.CHECKERS['ChatGPT'](chatgpt,None,'US'),'受限 · US')
-        chatgpt=fetch_map({'api.openai.com':(200,{},'{}'),'cdn-cgi/trace':(200,{},'loc=US\n')})
-        self.assertEqual(u.CHECKERS['ChatGPT'](chatgpt,None,'US'),'可用 · US')
-        self.assertEqual(u.CHECKERS['Claude'](fetch_map({'trace':(200,{},'loc=CN\n')}),None,'CN'),'受限 · CN')
-        self.assertEqual(u.CHECKERS['Claude'](fetch_map({'trace':(200,{},'loc=US\n')}),None,'US'),'可用 · US')
-        self.assertEqual(u.CHECKERS['Gemini'](fetch_map({'generate_204':(204,{},'')}),None,'HK'),'可用（推断）· HK')
-        self.assertEqual(u.CHECKERS['Gemini'](fetch_map({'generate_204':(204,{},'')}),None,'CN'),'受限 · CN')
-        self.assertEqual(u.CHECKERS['YouTube'](fetch_map({'robots.txt':(200,{},'')}),None,'CN'),'受限 · CN')
-        self.assertEqual(u.CHECKERS['YouTube'](fetch_map({'robots.txt':(200,{},'')}),None,'US'),'可用（推断）· US')
+        self.assertEqual(u.CHECKERS['ChatGPT'](chatgpt,None,'US'),'受限 · OpenAI 地区限制')
+        chatgpt=fetch_map({'api.openai.com':(200,{},'{}')})
+        self.assertIn('未确认',u.CHECKERS['ChatGPT'](chatgpt,None,'US'))
+        chatgpt=fetch_map({'api.openai.com':(200,{},'{"cookie_required":false}')})
+        self.assertIn('可用 · OpenAI',u.CHECKERS['ChatGPT'](chatgpt,None,'US'))
+        def page(url,**kwargs):return 200,{},'normal page',0,url
+        def blocked(url,**kwargs):return 200,{},'not available in your region',0,url
+        for name,cc in [('Claude','US'),('Gemini','HK'),('YouTube','US')]:
+            self.assertIn('推断',u.CHECKERS[name](None,page,cc))
+            self.assertIn('受限',u.CHECKERS[name](None,blocked,cc))
+            self.assertIn('可达',u.CHECKERS[name](None,page,'CN'))
         def netflix_follow(second_status):
             def follow(url,limit=5,max_body=131072,headers=None):
                 status=200 if '81280792' in url else second_status
-                body='{"requestCountry":{"id":"US"}}' if status==200 else 'Not Available'
+                body='{"netflix":true,"requestCountry":{"id":"US"}}' if status==200 else 'Not Available'
                 return status,{},body,0,url
             return follow
-        self.assertEqual(u.CHECKERS['Netflix'](None,netflix_follow(200),'US'),'可用 · US')
+        self.assertEqual(u.CHECKERS['Netflix'](None,netflix_follow(200),'US'),'可用 · US 两个片页可访问')
         self.assertEqual(u.CHECKERS['Netflix'](None,netflix_follow(404),'US'),'仅原创 · US')
         bad_follow=lambda url,limit=5,max_body=131072,headers=None:(404,{},'Not Available',0,url)
         self.assertEqual(u.CHECKERS['Netflix'](None,bad_follow,'US'),'不可用 · US')
         disney_bad=lambda url,limit=5,max_body=100000,headers=None:(200,{},'<html>',0,'https://www.disneyplus.com/unavailable')
         disney_ok=lambda url,limit=5,max_body=100000,headers=None:(200,{},'<html>',0,'https://www.disneyplus.com/')
         self.assertEqual(u.CHECKERS['Disney+'](None,disney_bad,'US'),'不可用 · 地区限制')
-        self.assertEqual(u.CHECKERS['Disney+'](None,disney_ok,'US'),'可用 · 地区未明')
+        self.assertEqual(u.CHECKERS['Disney+'](None,disney_ok,'US'),'可达 · Disney+ 页面正常')
         statuses=['未测']*len(u.SERVICE_ORDER)
         by_name=dict.fromkeys(u.SERVICE_ORDER,'未测')
         by_name.update({'ChatGPT':'可用 · US','Claude':'受限 · CN','Gemini':'可用（推断）· US','Netflix':'仅原创 · US'})
         statuses=[by_name[name] for name in u.SERVICE_ORDER]
         selected={'ChatGPT','Claude','Gemini','Netflix'}
-        self.assertEqual(u.summarize(statuses,selected),'可用 2 · 部分 1 · 不可用 1 · 未确认 0')
+        self.assertEqual(u.summarize(statuses,selected),'可用 1 · 部分 2 · 不可用 1 · 未确认 0')
         detail=u.detail('Example Org',statuses,selected)
         self.assertIn('ChatGPT：可用 · US',detail)
         self.assertIn('Netflix：仅原创 · US',detail)
@@ -935,7 +937,7 @@ class Preview(unittest.TestCase):
         self.assertEqual(row[3],'Example Org')
         self.assertEqual(len(row),6+len(d.node_engine.SERVICES))
         by_name=dict(zip(d.node_engine.SERVICES,row[6:]))
-        self.assertEqual(by_name['Claude'],'可用 · US')
+        self.assertRegex(by_name['Claude'],r'^可用（推断）· US 页面正常 · [0-9]+ ms$')
         self.assertEqual(by_name['ChatGPT'],'未测')
         self.assertEqual(by_name['Netflix'],'未测')
 
@@ -1045,4 +1047,3 @@ class Preview(unittest.TestCase):
 
 if __name__=='__main__':
     unittest.main()
-

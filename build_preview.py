@@ -10,13 +10,13 @@ from zipfile import ZipFile, ZIP_DEFLATED
 ROOT=Path(__file__).resolve().parent
 DEST=ROOT/'dist'
 APP=DEST/'staging'
-NAME='CF-Toolbox-v1.1.3'
+NAME='CF-Toolbox-v1.2.1'
 WHEELS={
 'PySide6_Essentials-6.8.3-cp39-abi3-win_amd64.whl':'3c0fae5550aff69f2166f46476c36e0ef56ce73d84829eac4559770b0c034b07',
 'shiboken6-6.8.3-cp39-abi3-win_amd64.whl':'bca3a94513ce9242f7d4bbdca902072a1631888e0aa3a8711a52cc5dbe93588f'}
 FILES=('desktop workbench cleanup_data catalog center cf_check colo core_setup domain_pool '
        'downloads endpoints history_view jobs node_check node_engine node_formats probe regions '
-       'resume settings storage table_tools tasks unlock_checks').split()
+       'entry_ui gate gate_dialog gate_ports mihomo_setup portable_gate route_checks selection_ui resume settings storage table_tools tasks unlock_checks').split()
 XRAY_VERSION='v26.11.9'
 XRAY_SHA256='1262522266337b824f07beb8e1375786b437683b3890105469088f8e17e0a69d'
 XRAY_URL='https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip'
@@ -24,7 +24,7 @@ XRAY_URL='https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-wind
 def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
-def stage(runtime,wheels,xray_zip):
+def stage(runtime,wheels,xray_zip,mihomo_zip):
     if APP.exists():
         raise ValueError('Move existing dist/staging before building')
     APP.mkdir(parents=True)
@@ -49,6 +49,20 @@ def stage(runtime,wheels,xray_zip):
             creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
         if check.returncode or b'Xray' not in check.stdout:
             raise ValueError('Bundled Xray version check failed')
+    import mihomo_setup
+    folder=APP/'bin'/'mihomo'
+    folder.mkdir()
+    meta=json.loads((ROOT/'mihomo-bundle.json').read_text(encoding='utf8'))
+    if digest(mihomo_zip)!=meta['sha256']:
+        raise ValueError('Mihomo archive checksum mismatch')
+    with ZipFile(mihomo_zip) as archive:
+        [item]=[f for f in archive.infolist() if f.filename.lower().endswith('.exe')]
+        exe=folder/'mihomo.exe'
+        exe.write_bytes(archive.read(item))
+    shutil.copyfile(ROOT/'licenses'/'Mihomo-GPL-3',folder/'LICENSE')
+    shutil.copyfile(ROOT/'mihomo-bundle.json',folder/'version.json')
+    if digest(exe)!=meta['exe_sha256'] or (sys.platform=='win32' and mihomo_setup.version(exe)!=meta['version']):
+        raise ValueError('Mihomo executable check failed')
     shutil.copytree(runtime,APP/'runtime',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
     for name,expected in WHEELS.items():
         path=wheels/name
@@ -84,7 +98,6 @@ def stage(runtime,wheels,xray_zip):
     print(output,output.stat().st_size,digest(output))
 
 if __name__=='__main__':
-    if len(sys.argv)<4:
-        raise SystemExit('usage: python build_preview.py RUNTIME WHEELS XRAY_ZIP')
-    stage(Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]))
-
+    if len(sys.argv)<5:
+        raise SystemExit('usage: python build_preview.py RUNTIME WHEELS XRAY_ZIP MIHOMO_ZIP')
+    stage(Path(sys.argv[1]),Path(sys.argv[2]),Path(sys.argv[3]),Path(sys.argv[4]))

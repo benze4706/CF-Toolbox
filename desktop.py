@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
     QSpinBox,QFileDialog,QMessageBox,QStackedWidget,QPlainTextEdit,QProgressBar,
     QButtonGroup,QMenu,QDialog,QSizePolicy
 )
+import gate, gate_dialog, mihomo_setup, selection_ui, route_checks
 import catalog, core_setup, downloads, jobs, node_engine, node_formats, regions, unlock_checks
 import settings as cfg
 import workbench as wb
@@ -363,6 +364,18 @@ class Grid(QTableView):
         m=QMenu(self)
         m.addAction('复制首列',self.copy)
         m.addAction('全选',self.selectAll)
+        if hasattr(self,'gate_action'):
+            m.addSeparator()
+            if self.chosen():m.addAction('选中行 → 家宽优选',self.gate_action)
+            def filtered():
+                self.clearSelection()
+                self.gate_action()
+            m.addAction('当前筛选 → 家宽优选',filtered)
+            idx=self.indexAt(pos)
+            if idx.isValid():
+                code=self.items.rows[idx.row()][1]
+                if re.fullmatch('[A-Z]{3}',str(code)):
+                    m.addAction(f'家宽优选时排除 {code}',lambda:self.gate_action(code))
         m.exec(self.viewport().mapToGlobal(pos))
 
     def show_rows(self,rows,predicate=None,done=None,preserve=False):
@@ -623,7 +636,7 @@ class NodeDetailDialog(QDialog):
             header_view.setSectionResizeMode(3,QHeaderView.Stretch)
             table.setSortingEnabled(False)
             table.set_empty('没有可评分的平台','本次选择仅包含出口查询，或所选平台均未执行检测。')
-            table.show_rows((f'{item["category"]} · {item["name"]}',item['status'],item['points'],item['reason']) for item in breakdown['items'])
+            table.show_rows((f'{item["category"]} · {item["name"]}',item['status'],item['points'],item['reason']) for item in breakdown['items'] + [dict(category='其他',name=k,status=s,points='—',reason=unlock_checks.status_reason(s)) for k,s in zip(unlock_checks.SERVICE_ORDER,statuses) if k in unlock_checks.OTHER_SERVICES and s!='未测'])
             self.table=table
             layout.addWidget(table,1)
         else:
@@ -661,6 +674,7 @@ class Window(QMainWindow):
         self.stop=TaskStop()
         self.worker=None
         self.task_controls=[]
+        self.gate_pool=None
         self.node_positions=None
         self.node_rows={}
         self.live={}
@@ -813,8 +827,12 @@ class Window(QMainWindow):
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(self.filter)
         self.result_count=label('','muted')
-        row(box,self.search,self.result_count,None,button('导出 CSV',self.export),self.task_button('复测选中',self.retest),self.task_button('带入节点检测',self.preview,'primary'))
+        self.transfer_button=self.task_button('带入节点检测',self.preview,'primary')
+        row(box,self.search,self.result_count,None,button('导出 CSV',self.export),self.task_button('复测选中',self.retest),self.transfer_button,self.task_button('家宽优选',self.open_gate))
         self.results=Grid(IP_COLS)
+        self.results.gate_action=self.open_gate
+        self.results.selectionModel().selectionChanged.connect(self.transfer_caption)
+        self.results.items.modelReset.connect(self.transfer_caption)
         self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
         box.addWidget(self.results,1)
 
@@ -823,6 +841,13 @@ class Window(QMainWindow):
         self.service=combo(SERVICE_MODES)
         self.service.setToolTip('默认检测出口及全部 AI、影音平台；也可只选 AI、影音或仅出口。')
         row(box,self.node_mode,self.task_button('刷新入口',self.preview),self.service,None,self.task_button('导入节点文件',self.node_file),self.task_button('开始检测',self.run_nodes,'primary'))
+        self.engine=combo(['自动','Mihomo','Xray'])
+        self.engine.setCurrentText(self.options['engine'])
+        self.mihomo=QLineEdit(self.options['mihomo'])
+        self.mihomo.setPlaceholderText('留空使用内置 Mihomo，或选择外部路径')
+        self.task_controls.extend((self.engine,self.mihomo))
+        row(box,label('内核'),self.engine,self.mihomo,self.task_button('浏览',self.choose_mihomo),
+            self.task_button('内核更新',self.check_mihomo),self.task_button('家宽优选',self.open_gate,'primary'))
         self.input=QPlainTextEdit()
         self.input.setPlaceholderText('粘贴一条 VLESS / VMess / Trojan 模板，或选择独立节点后每行粘贴一条链接')
         self.input.setMaximumHeight(84)
@@ -834,10 +859,15 @@ class Window(QMainWindow):
         self.exit_filter.textChanged.connect(self.refresh_nodes)
         self.node_detail_button=button('查看详情',self.node_details)
         self.node_detail_button.setEnabled(False)
+        self.copy_action=button('复制筛选内成功节点',self.copy_nodes)
         row(box,self.exit_filter,None,self.node_detail_button,self.task_button('命名规则…',self.node_naming),
-            button('清空输入',self.input.clear),button('复制到 v2rayN',self.copy_nodes))
+            button('清空输入',self.input.clear),self.copy_action)
         self.status_filter='全部'
         self.score_limits=[]
+        self.platforms=set()
+        self.require_all=True
+        self.evidence=1
+        self.choose_platforms=button('筛选平台 · 不限',self.platform_dialog)
         controls=[label('最低分')]
         for title in ('综合','AI','影音'):
             field=spin(-1,100,-1,104)
@@ -849,9 +879,17 @@ class Window(QMainWindow):
             self.score_limits.append(field)
             controls.extend([label(title),field])
         self.node_count=label('','muted')
-        row(box,*controls,None,self.node_count,button('重置筛选',self.clear_node_filters))
+        self.advanced=QWidget()
+        area=QVBoxLayout(self.advanced)
+        area.setContentsMargins(0,0,0,0)
+        row(area,*controls,None)
+        self.advanced.hide()
+        self.platform_hint=label('仅筛选已检测的结果','muted')
+        row(box,self.choose_platforms,self.platform_hint,None,self.node_count,button('最低分选项',lambda:self.advanced.setVisible(not self.advanced.isVisible())),button('重置筛选',self.clear_node_filters))
+        box.addWidget(self.advanced)
         self.nodes_table=Grid(['节点 / 入口','入口 COLO','入口 ms','出口 IP','出口地区','查询 ms','状态 ▾','评分'],
                               filter_column=6,on_filter=self.node_status_menu)
+        self.nodes_table.gate_action=self.open_gate
         header=self.nodes_table.horizontalHeader()
         header.setSectionResizeMode(0,QHeaderView.Stretch)
         # ResizeToContents repeatedly measures the table during live detection.
@@ -931,7 +969,12 @@ class Window(QMainWindow):
         self.core_info=label('','muted')
         panel.addWidget(self.core_info)
         row(panel,label('更新会校验 GitHub 发行摘要，并自动保留上一版本用于回滚','muted'),None,
-            self.task_button('检查内核更新',self.core_update_check),self.task_button('回滚内核',self.rollback_core))
+            self.task_button('检查 Xray 更新',self.core_update_check),self.task_button('回滚 Xray',self.rollback_core))
+        self.mihomo_info=label('','muted')
+        row(panel,self.mihomo_info,None,self.task_button('检查 Mihomo 更新',self.check_mihomo),
+            self.task_button('回滚 Mihomo',self.rollback_mihomo))
+        self.mihomo.textChanged.connect(self.show_mihomo)
+        self.show_mihomo()
         self.core.editingFinished.connect(self.refresh_core_info)
         self.refresh_core_info()
         row(panel,label('测速始终本地直连，服务请求经被测节点发出。','muted'),None,button('保存设置',self.save,'primary'))
@@ -1009,7 +1052,7 @@ class Window(QMainWindow):
             dark=self.theme.currentIndex()==1
             theme_changed=dark!=bool(self.options.get('dark_mode'))
             channel='preview' if self.channel.currentIndex()==1 else 'stable'
-            self.options.update(host=host,proxy=proxy,core=self.core.text().strip(),
+            self.options.update(engine=self.engine.currentText(),mihomo=self.mihomo.text().strip(),host=host,proxy=proxy,core=self.core.text().strip(),
                 network=self.active,workers=self.workers.value(),region=AREAS[self.area.currentText()],
                 dark_mode=dark,update_channel=channel,sample_count=self.count.value(),
                 sample_version=4+2*self.version.currentIndex(),sample_port=self.port.value())
@@ -1108,6 +1151,7 @@ class Window(QMainWindow):
             self.results.set_empty('还没有测速结果','点击「仅拉取」获取候选，再点「一键优选」开始测速。')
         def ready(rows):
             if self.speed_rows and not rows:self.results.set_empty('没有匹配的入口','调整搜索关键词后重试。')
+            self.transfer_caption()
             self.result_count.setText(f'{len(rows)} / {len(self.speed_rows)} 条')
         self.results.show_rows(self.speed_rows,predicate,ready)
         if self.results.items.pending:
@@ -1376,9 +1420,15 @@ class Window(QMainWindow):
         if not self.node_mode.currentIndex():self.preview()
         else:self.refresh_nodes()
 
+    def transfer_caption(self,*_):
+        n=len(self.results.selectionModel().selectedRows())
+        scope=f'选中 {n}' if n else f'筛选 {len(self.results.items.rows)}'
+        self.transfer_button.setText(f'{scope} 条 → 节点检测')
+
     def preview(self):
         if self.results.items.pending:return self.say('正在整理测速结果，请稍后再带入')
         if self.worker:return self.say('任务结束后可刷新入口')
+        if not self.results.items.rows:return self.say('当前没有可带入的入口，请调整筛选')
         self.node_mode.blockSignals(True)
         self.node_mode.setCurrentIndex(0)
         self.node_mode.blockSignals(False)
@@ -1391,7 +1441,24 @@ class Window(QMainWindow):
         if self.stack.currentIndex()!=2:self.goto(2)
         self.say(f'带入 {len(self.node_rows)} 个入口 · 请粘贴一条模板')
 
+    def platform_dialog(self):
+        options={k:k for k in unlock_checks.SERVICE_ORDER}
+        choice=selection_ui.choose(self,'按平台筛选',options,self.platforms,(self.require_all,self.evidence))
+        if choice is None:return
+        self.platforms,self.require_all,self.evidence=choice
+        self.platform_caption()
+        self.refresh_nodes()
+
+    def platform_caption(self):
+        names=', '.join(sorted(self.platforms))
+        self.choose_platforms.setText('筛选平台 · '+(str(len(self.platforms))+' 项' if names else '不限'))
+        info=('全部' if self.require_all else '任一')+' · '+['严格','含推断','含可达'][self.evidence]+' · '+names
+        self.platform_hint.setText((info[:30]+'…' if len(info)>30 else info) if names else '仅筛选已检测的结果')
+        self.platform_hint.setToolTip(names)
+
     def reset_node_filters(self):
+        self.platforms.clear()
+        self.platform_caption()
         self.status_filter='全部'
         with QSignalBlocker(self.exit_filter):
             self.exit_filter.clear()
@@ -1412,7 +1479,7 @@ class Window(QMainWindow):
         table=self.nodes_table
         model=table.items
         if (self.exit_filter.text().strip() or self.status_filter!='全部'
-                or any(field.value()>=0 for field in self.score_limits)
+                or self.platforms or any(field.value()>=0 for field in self.score_limits)
                 or (model.order and model.order[0]>=3)):
             if model.pending:
                 self.node_refresh_due=True
@@ -1438,11 +1505,13 @@ class Window(QMainWindow):
         status=getattr(self,'status_filter','全部')
         limits=[field.value() for field in self.score_limits]
         filtering=any(low>=0 for low in limits)
+        wanted,all_needed,evidence=frozenset(self.platforms),self.require_all,self.evidence
         def matches(r):
-            return ((status=='全部' or r[6]==status)
+            return ((not wanted or (len(r)>9 and r[6]=='成功' and route_checks.platform_match(unlock_checks.SERVICE_ORDER,node_statuses(r[9]),wanted,all_needed,evidence)))
+                    and (status=='全部' or r[6]==status)
                     and (not query or query in str(r[:8]).lower())
                     and (not filtering or meets_minimums(r,limits)))
-        predicate=matches if query or status!='全部' or filtering else None
+        predicate=matches if query or status!='全部' or filtering or wanted else None
         title='状态 ▾' if status=='全部' else f'状态（{status}）'
         if self.nodes_table.items.headers[6]!=title:
             self.nodes_table.items.headers[6]=title
@@ -1450,7 +1519,7 @@ class Window(QMainWindow):
         def ready(rows):
             self.node_count.setText(f'{len(rows)} / {len(self.node_rows)}')
             if self.node_rows and not rows:
-                self.nodes_table.set_empty('没有匹配的节点','请调整最低分、状态或关键词，或点击「重置筛选」。')
+                self.nodes_table.set_empty('没有匹配的节点','请检查平台检测范围、实测结果及其他筛选条件，或点击「重置筛选」。')
             elif not self.node_rows:
                 self.nodes_table.set_empty('还没有节点检测记录','从优选结果带入入口，或切换到「独立节点」粘贴分享链接后开始检测。')
             self.details()
@@ -1479,6 +1548,7 @@ class Window(QMainWindow):
 
     def details(self):
         selected=self.nodes_table.chosen()
+        self.copy_action.setText(f'复制选中 {len(selected)} 条中的成功节点' if selected else '复制筛选内成功节点')
         self.node_detail_button.setEnabled(bool(selected))
         if selected:
             row=selected[0]
@@ -1505,6 +1575,61 @@ class Window(QMainWindow):
         self.node_mode.setCurrentIndex(1)
         self.input.setPlainText(chr(10).join(lines))
         self.say(f'已导入 {len(lines)} 条，请开始检测')
+
+    def choose_mihomo(self):
+        path,_=QFileDialog.getOpenFileName(self,'选择可信的 Mihomo 内核','','Windows 程序 (*.exe)')
+        if path:self.mihomo.setText(path)
+
+    def mihomo_path(self):
+        path=self.mihomo.text().strip()
+        return path or str(mihomo_setup.bundled())
+
+    def show_mihomo(self):
+        try:
+            meta=json.loads(mihomo_setup.bundled().with_name('version.json').read_text('utf8'))
+            tag=meta['version'] if mihomo_setup.bundled().is_file() else '缺失'
+        except (OSError,ValueError,KeyError,TypeError):
+            tag='待检查'
+        self.mihomo_info.setText('Mihomo · 随包 '+tag+('（当前使用外部路径）' if self.mihomo.text().strip() else '（使用中）'))
+
+    def check_mihomo(self):
+        if self.worker or not self.save(True):return
+        proxy=self.options['proxy']
+        exe=self.mihomo_path()
+        self.request('检查 Mihomo',lambda:mihomo_setup.info(proxy,self.stop,exe))
+
+    def offer_mihomo(self,info):
+        current=info['current'] or '未识别'
+        if not info['newer']:
+            self.say('Mihomo '+current+' 已是最新或更高版本')
+            return
+        if self.gate_pool:
+            self.say('发现 Mihomo '+info['tag']+'，请先关闭本地家宽出口再更新')
+            return
+        text=f"当前 {current}，可用 {info['tag']}。\n更新随包内核并切换使用？会保留上一版，外部程序不会被修改。"
+        if QMessageBox.question(self,'更新 Mihomo',text,QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+            proxy=self.options['proxy']
+            self.request('更新 Mihomo',lambda:mihomo_setup.install(info,proxy,self.stop))
+
+    def rollback_mihomo(self):
+        if self.worker:return
+        if self.gate_pool:return self.say('请先关闭本地家宽出口')
+        if QMessageBox.question(self,'回滚 Mihomo','恢复上一个随包版本并切换使用？',QMessageBox.Yes|QMessageBox.No,QMessageBox.No)==QMessageBox.Yes:
+            self.request('回滚 Mihomo',lambda:mihomo_setup.rollback(self.stop))
+
+
+    def open_gate(self,exclude=None):
+        if self.worker:return
+        if not self.gate_pool and (self.results.items.pending or self.nodes_table.items.pending):return self.say('请等待主表整理完成')
+        self.gate_dialog=gate_dialog.GateDialog(self,row,button,spin)
+        if exclude:
+            pane=self.gate_dialog.entry_pane
+            pane.scope.setCurrentIndex(int(self.stack.currentIndex()==2))
+            pane.exclude(exclude)
+        self.gate_dialog.exec()
+        self.gate_dialog.clock.stop()
+        self.gate_dialog.deleteLater()
+        self.gate_dialog=None
 
     def run_nodes(self):
         if self.nodes_table.items.pending:return self.say('正在整理节点，请稍后再检测')
@@ -1535,6 +1660,18 @@ class Window(QMainWindow):
                     base_names[a]=base_name
                     items.append((a,out))
             if not items:raise ValueError('请提供节点或刷新优选入口')
+            engine=self.engine.currentText()
+            core=self.mihomo_path()
+            for i,(key,out) in enumerate(items):
+                if 'invalid' in out:continue
+                if engine=='Xray' and 'mihomo' in out:
+                    items[i]=(key,{'invalid':'此协议需要 Mihomo'})
+                elif engine=='Mihomo' or 'mihomo' in out:
+                    try:
+                        if not core or not Path(core).is_file():raise ValueError('请先下载或选择 Mihomo')
+                        items[i]=(key,{'mihomo':gate.native(out),'core':core})
+                    except ValueError as exc:
+                        items[i]=(key,{'invalid':str(exc)})
             if any('protocol' in o for _,o in items) and not Path(exe).is_file():
                 raise ValueError('请在设置中选择可信的 Xray 内核')
         except ValueError as e:return self.say(e)
@@ -1547,7 +1684,6 @@ class Window(QMainWindow):
             self.node_rows[key]=r[:3]+['—','—','—','排队中','—','','']
         self.live.update(originals)
         self.live_names.update(base_names)
-        self.reset_node_filters()
         self.refresh_nodes()
         self.node_services=list(SERVICE_MODES[self.service.currentText()])
         services=set(self.node_services)
@@ -1587,7 +1723,7 @@ class Window(QMainWindow):
             except ValueError as exc:
                 return self.say(f'节点命名失败：{exc}')
         QApplication.clipboard().setText('\n'.join(values))
-        self.say(f'已按规则命名并复制 {len(values)} 条：{display_names[0]}')
+        self.say(f'已复制 {len(values)} 条到剪贴板，跳过 {len(rows)-len(values)} 条。请在 v2rayN 按 Ctrl+V 导入')
 
     def task_button(self,*args):
         control=button(*args)
@@ -1658,6 +1794,7 @@ class Window(QMainWindow):
                 self.attempted=batch.meta.get('attempted',0)
                 progress=None
                 self.render((candidates,results))
+            elif k=='gate':self.gate_dialog.update_result(*v)
             elif k=='node':
                 event,data=v
                 if event=='running':
@@ -1667,9 +1804,9 @@ class Window(QMainWindow):
                     a,ip,cc,org,ms,err,*services=data
                     changed.add(a)
                     summary='未检测' if err else unlock_checks.score_label(services,self.node_services)
-                    msg=err or unlock_checks.detail(org,services,self.node_services)
+                    msg=(err+' · ' if err else '')+unlock_checks.detail(org,services,self.node_services)
                     self.node_rows[a][3:]=[ip or '—',cc or '—',ms or '—','失败' if err else '成功',summary,msg,
-                                           '' if err else json.dumps(services,ensure_ascii=False)]
+                                           '' if err and all(x=='未测' for x in services) else json.dumps(services,ensure_ascii=False)]
                 elif event=='error':self.say(data)
             elif k=='finish':
                 final_status=status
@@ -1681,7 +1818,17 @@ class Window(QMainWindow):
                 self.set_busy(False)
                 self.progress.setRange(0,100)
                 self.progress.setValue(0 if error or self.stop.is_set() else 100)
-                if kind=='节点检测':
+                if kind=='导出跨设备配置':
+                    self.gate_dialog.busy(False)
+                    self.gate_dialog.note.setText(error or result)
+                    self.say(error or result)
+                elif kind=='拉取家宽列表':
+                    self.gate_dialog.received(result,error)
+                    self.say(error or 'VPN Gate 列表已更新')
+                elif kind=='家宽优选':
+                    self.gate_dialog.finish(error)
+                    self.say(error or '家宽优选结束')
+                elif kind=='节点检测':
                     for r in self.node_rows.values():
                         if r[6] in ('检测中','排队中'):
                             r[6]='已停止' if self.stop.is_set() else '未完成'
@@ -1701,6 +1848,11 @@ class Window(QMainWindow):
                 elif error:self.say(error)
                 elif self.stop.is_set() and kind not in ('安装内核','回滚内核','备份','打开历史','迁移'):
                     self.say(final_status if final_status and final_status.startswith('已停止') else '任务已停止')
+                elif kind=='检查 Mihomo':self.offer_mihomo(result)
+                elif kind in ('更新 Mihomo','回滚 Mihomo'):
+                    self.mihomo.clear()
+                    self.show_mihomo()
+                    if self.save(True):self.say(kind+' 成功 · '+result)
                 elif kind=='检查更新':self.update_ready(result)
                 elif kind=='下载更新':
                     self.say('校验通过，请手动运行安装程序或解压至新目录')
@@ -1729,6 +1881,14 @@ class Window(QMainWindow):
         if changed:self.update_node_rows(changed)
 
     def closeEvent(self,event):
+        if self.gate_pool:
+            self.gate_pool.close()
+            if self.gate_pool.alive():
+                event.ignore()
+                self.say('正在关闭本地出口…')
+                QTimer.singleShot(250,self.close)
+                return
+            self.gate_pool=None
         if self.worker:
             if self.cancel.isVisible():self.stop_task()
             else:

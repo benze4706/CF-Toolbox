@@ -1,6 +1,12 @@
+# 第三方声明 · v1.2.1
+
+- 家宽筛选和 OpenVPN 配置参考 [byJoey/fanout](https://github.com/byJoey/fanout/tree/0384d720f818770aa4d125dfabed9f8600d46630) 的公开思路。上游许可为 MITNC-1.0，未纳入其源码或二进制文件。
+- [Mihomo v1.19.36 对应源码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [下载源码](https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.36.zip) · [GPL-3.0](licenses/Mihomo-GPL-3)。随 Windows 包提供未经修改的独立可执行文件，下载地址与校验值见 mihomo-bundle.json 和运行包 bin/mihomo/version.json。
+- VPN Gate 公开节点来自 https://www.vpngate.net/api/iphone/ 。IPQuality 和 RegionRestrictionCheck 用于调研，未分发其脚本。
+
 # Runtime notices
 
-The Windows preview uses unmodified dynamically linked Qt 6.8.3 libraries (Core, Gui, Widgets and Windows platform plugin), PySide6 Essentials and Shiboken 6.8.3 from their Windows x64 PyPI wheels, under LGPL v3. The libraries can be replaced. Reverse engineering for debugging changes to these libraries is permitted. The license texts are in licenses/GPL-3 and licenses/LGPL-3. Copyright The Qt Company Ltd and other contributors. The corresponding source archives are available from Qt at https://download.qt.io/archive/qt/6.8/6.8.3/submodules/ (qtbase) and https://download.qt.io/archive/qtforpython/pyside6/PySide6-6.8.3-src/ (pyside-setup). See build_preview.py for the wheel hashes and extracted modules. Python and Tcl/Tk notices are included in runtime. Mihomo remains an external program and is not redistributed.
+The Windows preview uses unmodified dynamically linked Qt 6.8.3 libraries (Core, Gui, Widgets and Windows platform plugin), PySide6 Essentials and Shiboken 6.8.3 from their Windows x64 PyPI wheels, under LGPL v3. The libraries can be replaced. Reverse engineering for debugging changes to these libraries is permitted. The license texts are in licenses/GPL-3 and licenses/LGPL-3. Copyright The Qt Company Ltd and other contributors. The corresponding source archives are available from Qt at https://download.qt.io/archive/qt/6.8/6.8.3/submodules/ (qtbase) and https://download.qt.io/archive/qtforpython/pyside6/PySide6-6.8.3-src/ (pyside-setup). See build_preview.py for the wheel hashes and extracted modules. Python and Tcl/Tk notices are included in runtime. 
 
 ## Xray-core
 

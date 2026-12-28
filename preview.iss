@@ -1,4 +1,4 @@
-﻿#define Version "1.1.3"
+﻿#define Version "1.2.1"
 #ifdef TestBuild
 #define Identifier "CF-Toolbox-Test-110"
 #else
@@ -8,7 +8,7 @@
 AppId={#Identifier}
 AppName=CF Toolbox
 AppVersion={#Version}
-VersionInfoVersion=1.1.3.0
+VersionInfoVersion=1.2.1.0
 AppPublisher=benze4706
 AppPublisherURL=https://github.com/benze4706/CF-Toolbox
 AppUpdatesURL=https://github.com/benze4706/CF-Toolbox/releases
@@ -49,7 +49,7 @@ DisableWelcomePage=no
 SetupAppTitle=安装
 SetupWindowTitle=安装 %1
 WelcomeLabel1=欢迎安装 [name]
-WelcomeLabel2=版本 {#Version}  ·  Windows x64 正式版%n%n支持选择安装路径，保留历史记录，并统一桌面与开始菜单快捷方式。请先关闭正在运行的 CF Toolbox。%n%n仅为当前用户安装，内置 Xray 内核。
+WelcomeLabel2=版本 {#Version}  ·  Windows x64 正式版%n%n支持选择安装路径，保留历史记录，并统一桌面与开始菜单快捷方式。请先关闭正在运行的 CF Toolbox。%n%n仅为当前用户安装，内置 Xray 和 Mihomo 内核。
 ClickNext=单击“下一步”继续。
 ButtonBack=上一步(&B)
 ButtonNext=下一步(&N)
@@ -110,6 +110,10 @@ Name: "{group}\卸载 CF Toolbox"; Filename: "{uninstallexe}"; IconFilename: "{a
 [Run]
 Filename: "{app}\CF-Toolbox.exe"; Description: "启动 CF Toolbox"; Flags: nowait postinstall skipifsilent
 [UninstallDelete]
+Type: files; Name: "{app}\bin\mihomo.previous\mihomo.exe"
+Type: files; Name: "{app}\bin\mihomo.previous\version.json"
+Type: files; Name: "{app}\bin\mihomo.previous\LICENSE"
+Type: dirifempty; Name: "{app}\bin\mihomo.previous"
 Type: files; Name: "{app}\bin\xray\xray.previous.exe"
 Type: files; Name: "{app}\bin\xray\xray.rollback.tmp"
 Type: files; Name: "{app}\bin\xray\version.previous.json"
