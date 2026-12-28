@@ -4,9 +4,11 @@
 
 Windows x64 · 中文桌面应用 · IPv4 / IPv6 · 浅色与深色主题 · 本地历史记录
 
-[**下载安装版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2.1/CF-Toolbox-v1.2.1-Setup-x64.exe)　[**下载便携版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2.1/CF-Toolbox-v1.2.1-Windows-x64.zip)　[发行说明与校验文件](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.2.1)　[反馈问题](https://github.com/benze4706/CF-Toolbox/issues)
+[**下载安装版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2/CF-Toolbox-v1.2-Setup-x64.exe)　[**下载便携版**](https://github.com/benze4706/CF-Toolbox/releases/download/v1.2/CF-Toolbox-v1.2-Windows-x64.zip)　[发行说明与校验文件](https://github.com/benze4706/CF-Toolbox/releases/tag/v1.2)　[反馈问题](https://github.com/benze4706/CF-Toolbox/issues)
 
-> 当前正式版 **v1.2.1**。两个 Windows 版本均内置 Python、Xray-core v26.11.9 和 Mihomo v1.19.36，安装包尚未数字签名。以下截图来自 v1.1.3，使用示例数据，图中地址、耗时和服务状态仅供演示。
+> 当前正式版 **v1.2**。两个 Windows 版本均内置 Python、Xray-core v26.11.9 和 Mihomo v1.19.36，安装包尚未数字签名。以下截图来自 v1.1.3，使用示例数据，图中地址、耗时和服务状态仅供演示。
+
+已安装 v1.2.1 的用户无需重装。该版本与 v1.2 功能相同，原下载链接保留。
 
 ## 家宽优选
 

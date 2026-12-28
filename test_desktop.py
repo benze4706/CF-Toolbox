@@ -520,6 +520,15 @@ class Preview(unittest.TestCase):
             self.assertTrue(wizard.path.text().endswith('CF-Toolbox'))
             wizard.close()
 
+    def test_renumbered_release(self):
+        stop=threading.Event()
+        items=[dict(tag_name=t) for t in ('v1.2.1','v1.2')]
+        with patch.object(wb,'VERSION','1.2'),patch.object(wb.downloads,'download',return_value=json.dumps(items).encode()):
+            self.assertEqual(wb.check_update('system',stop,'preview')[:2],('v1.2',False))
+        with patch.object(wb,'VERSION','1.2.1'),patch.object(wb.downloads,'download',return_value=json.dumps(items[1]).encode()):
+            self.assertEqual(wb.check_update('system',stop)[:2],('v1.2',False))
+        self.assertGreater(wb.version_key('v1.2'),wb.version_key('v1.1.3'))
+
     def test_preview_update_channel(self):
         stop=threading.Event()
         releases=[

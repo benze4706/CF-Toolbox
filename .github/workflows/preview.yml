@@ -70,7 +70,7 @@ jobs:
           $installArgs = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR="' + $target + '"'
           RunChecked $setup $installArgs
           $reg = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\CF-Toolbox_is1'
-          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.2.1') { throw 'Registration failed' }
+          if ((Get-ItemProperty $reg).DisplayVersion -ne '1.2') { throw 'Registration failed' }
           RunChecked "$target\CF-Toolbox.exe" '--self-test'
           $desktopLink = Join-Path $desktop 'CF Toolbox.lnk'
           $startLink = Join-Path $programs 'CF Toolbox\CF Toolbox.lnk'
@@ -87,13 +87,13 @@ jobs:
           if ((Test-Path $desktopLink) -or (Test-Path $startLink)) { throw 'Shortcut cleanup failed' }
       - name: Package source and checksums
         run: |
-          git archive --format=zip --prefix=CF-Toolbox-v1.2.1/ -o dist/CF-Toolbox-v1.2.1-Source.zip HEAD
+          git archive --format=zip --prefix=CF-Toolbox-v1.2/ -o dist/CF-Toolbox-v1.2-Source.zip HEAD
           if ($LASTEXITCODE) { exit 1 }
-          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.2.1-SHA256.txt -Encoding ascii
+          Get-ChildItem dist/CF-* -File | ForEach-Object { (Get-FileHash $_.FullName).Hash.ToLower()+'  '+$_.Name } | Set-Content dist/CF-Toolbox-v1.2-SHA256.txt -Encoding ascii
       - uses: actions/upload-artifact@v4
         with:
           name: windows-release
-          path: dist/CF-Toolbox-v1.2.1-*
+          path: dist/CF-Toolbox-v1.2-*
   publish:
     needs: windows
     runs-on: ubuntu-latest
@@ -108,10 +108,12 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum --check *-SHA256.txt
-          tag="v1.2.1"
-          title="CF Toolbox v1.2.1 · Windows 正式版"
+          tag="v1.2"
+          title="CF Toolbox v1.2 · Windows 正式版"
           cat > notes.md <<'EOF'
           Windows x64 正式版。安装版下载 Setup-x64.exe，便携版下载 Windows-x64.zip。升级前请退出程序并备份数据。安装包未签名。
+
+          本次统一版本号为 v1.2。已安装 v1.2.1 的用户无需重装。
 
           - 内置 Xray 和 Mihomo，支持检查更新与回滚。
           - 家宽优选支持独立选择 CF 入口和 VPN Gate 落地地区、分地区抽样、前置检查、线路诊断与跨设备 YAML 导出。

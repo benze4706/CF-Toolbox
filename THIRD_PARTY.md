@@ -1,4 +1,4 @@
-# 第三方声明 · v1.2.1
+# 第三方声明 · v1.2
 
 - 家宽筛选和 OpenVPN 配置参考 [byJoey/fanout](https://github.com/byJoey/fanout/tree/0384d720f818770aa4d125dfabed9f8600d46630) 的公开思路。上游许可为 MITNC-1.0，未纳入其源码或二进制文件。
 - [Mihomo v1.19.36 对应源码](https://github.com/MetaCubeX/mihomo/tree/v1.19.36) · [下载源码](https://github.com/MetaCubeX/mihomo/archive/refs/tags/v1.19.36.zip) · [GPL-3.0](licenses/Mihomo-GPL-3)。随 Windows 包提供未经修改的独立可执行文件，下载地址与校验值见 mihomo-bundle.json 和运行包 bin/mihomo/version.json。

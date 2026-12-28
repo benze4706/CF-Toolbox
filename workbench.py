@@ -17,7 +17,7 @@ import storage
 from tasks import guard
 
 BASE = Path(__file__).resolve().parent
-VERSION = "1.2.1"
+VERSION = "1.2"
 PROJECT = "https://github.com/benze4706/CF-Toolbox"
 API = "https://api.github.com/repos/benze4706/CF-Toolbox/releases/latest"
 RELEASES = "https://api.github.com/repos/benze4706/CF-Toolbox/releases?per_page=30"
@@ -69,12 +69,15 @@ def check_update(proxy, stop, channel="stable"):
                       and not item.get("draft") and _VERSION.fullmatch(str(item.get("tag_name") or ""))]
         if not candidates:
             raise ValueError("没有可用的预览版")
+    # The first publication of 1.2 used the label v1.2.1. Keep its old links valid.
+    if any(c.get('tag_name')=='v1.2' for c in candidates):
+        candidates=[c for c in candidates if c.get('tag_name')!='v1.2.1']
     release = max(candidates, key=lambda item: version_key(item["tag_name"]))
     tag = release.get("tag_name", "")
     target = version_key(tag)
     if channel == "stable" and is_prerelease(tag):
         raise ValueError("稳定版通道收到预览版")
-    newer = target > version_key(VERSION)
+    newer = target > version_key(VERSION) and not (VERSION=='1.2' and tag=='v1.2.1')
     return tag, newer, str(release.get("body") or "")[:4000]
 
 
